@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, Film, Loader2, Radio } from 'lucide-react'
+import { ArrowLeft, Film, Loader2, Radio, Sparkles } from 'lucide-react'
+import { AnimeCompanion } from '@/components/AnimeCompanion'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 
@@ -16,6 +17,10 @@ export function BtPlayerPage() {
   const { infoHash } = useParams<{ infoHash: string }>()
   const navigate = useNavigate()
   const [selectedFileIdx, setSelectedFileIdx] = useState<number | null>(null)
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [showCompanion, setShowCompanion] = useState(
+    () => localStorage.getItem('fluoresce_show_companion') !== '0',
+  )
 
   const { data } = useQuery({
     queryKey: ['bt-files', infoHash],
@@ -88,6 +93,20 @@ export function BtPlayerPage() {
             </label>
           ) : null}
 
+          <Button
+            size="sm"
+            variant={showCompanion ? 'secondary' : 'ghost'}
+            onClick={() => {
+              const next = !showCompanion
+              setShowCompanion(next)
+              localStorage.setItem('fluoresce_show_companion', next ? '1' : '0')
+            }}
+            className="gap-1 text-white/90 hover:bg-white/10"
+          >
+            <Sparkles className="size-3.5" />
+            看板娘
+          </Button>
+
           <Badge variant="outline" className="border-white/20 text-white/80">
             <Radio className="mr-1 size-3" />
             {data
@@ -115,10 +134,23 @@ export function BtPlayerPage() {
             controls
             autoPlay
             playsInline
+            onPlaying={() => setIsPlaying(true)}
+            onPause={() => setIsPlaying(false)}
+            onEnded={() => setIsPlaying(false)}
             className="max-h-[calc(100vh-64px)] w-full max-w-7xl outline-none"
           />
         )}
       </div>
+
+      {showCompanion ? (
+        <AnimeCompanion
+          isPlaying={isPlaying}
+          onClose={() => {
+            setShowCompanion(false)
+            localStorage.setItem('fluoresce_show_companion', '0')
+          }}
+        />
+      ) : null}
     </div>
   )
 }

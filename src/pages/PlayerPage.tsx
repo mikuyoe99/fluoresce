@@ -16,11 +16,13 @@ import {
   PictureInPicture2,
   Radio,
   SkipForward,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { usePreferences } from '@/contexts/PreferencesContext'
+import { AnimeCompanion } from '@/components/AnimeCompanion'
 import {
   getDirectStreamUrl,
   getHlsStreamUrl,
@@ -54,6 +56,10 @@ export function PlayerPage() {
 
   const [mode, setMode] = useState<StreamMode>('direct')
   const [buffering, setBuffering] = useState(true)
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [showCompanion, setShowCompanion] = useState(
+    () => localStorage.getItem('fluoresce_show_companion') !== '0',
+  )
   const [playbackRate, setPlaybackRate] = useState(1)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
   const [selectedAudioIdx, setSelectedAudioIdx] = useState<number | null>(null)
@@ -543,6 +549,21 @@ export function PlayerPage() {
 
           <Button
             size="sm"
+            variant={showCompanion ? 'secondary' : 'ghost'}
+            onClick={() => {
+              const next = !showCompanion
+              setShowCompanion(next)
+              localStorage.setItem('fluoresce_show_companion', next ? '1' : '0')
+            }}
+            className="gap-1 text-white/90 hover:bg-white/10"
+            title="显示/隐藏跳舞看板娘"
+          >
+            <Sparkles className="size-3.5" />
+            看板娘
+          </Button>
+
+          <Button
+            size="sm"
             variant="ghost"
             onClick={cycleSpeed}
             className="gap-1 text-white/90 hover:bg-white/10"
@@ -602,8 +623,13 @@ export function PlayerPage() {
           playsInline
           crossOrigin="anonymous"
           onWaiting={() => setBuffering(true)}
-          onPlaying={() => setBuffering(false)}
+          onPlaying={() => {
+            setBuffering(false)
+            setIsPlaying(true)
+          }}
+          onPause={() => setIsPlaying(false)}
           onEnded={() => {
+            setIsPlaying(false)
             if (nextEpisode?.Id) {
               navigate(
                 `/play/${nextEpisode.Id}${isQueueMode ? '?queue=1' : ''}`,
@@ -652,6 +678,16 @@ export function PlayerPage() {
             </div>
           ))}
         </div>
+      ) : null}
+
+      {showCompanion ? (
+        <AnimeCompanion
+          isPlaying={isPlaying}
+          onClose={() => {
+            setShowCompanion(false)
+            localStorage.setItem('fluoresce_show_companion', '0')
+          }}
+        />
       ) : null}
 
       <footer className="hidden items-center justify-center gap-6 border-t border-white/10 bg-black/90 py-1.5 text-[11px] text-white/50 sm:flex">

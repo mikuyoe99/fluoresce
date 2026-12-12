@@ -74,3 +74,87 @@
 ::-webkit-scrollbar-thumb:hover {
   background: oklch(0.42 0.015 260);
 }
+
+@keyframes anime-dance-body {
+  0%, 100% {
+    transform: translateY(0) rotate(-3deg) scale(1);
+  }
+  25% {
+    transform: translateY(-7px) rotate(2deg) scale(1.03, 0.97);
+  }
+  50% {
+    transform: translateY(0) rotate(3deg) scale(1);
+  }
+  75% {
+    transform: translateY(-7px) rotate(-2deg) scale(1.03, 0.97);
+  }
+}
+
+@keyframes anime-idle-breath {
+  0%, 100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-2px) scale(1.01, 0.99);
+  }
+}
+
+@keyframes anime-arm-left {
+  0%, 100% {
+    transform: rotate(-18deg);
+  }
+  50% {
+    transform: rotate(26deg);
+  }
+}
+
+@keyframes anime-arm-right {
+  0%, 100% {
+    transform: rotate(18deg);
+  }
+  50% {
+    transform: rotate(-26deg);
+  }
+}
+
+@keyframes anime-note-float {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.7);
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-28px) scale(1.1);
+  }
+}
+
+.animate-anime-dance {
+  animation: anime-dance-body 0.85s ease-in-out infinite;
+  transform-origin: bottom center;
+}
+
+.animate-anime-idle {
+  animation: anime-idle-breath 2.4s ease-in-out infinite;
+  transform-origin: bottom center;
+}
+
+.animate-arm-left {
+  animation: anime-arm-left 0.45s ease-in-out infinite;
+  transform-origin: 48px 92px;
+}
+
+.animate-arm-right {
+  animation: anime-arm-right 0.45s ease-in-out infinite;
+  transform-origin: 92px 92px;
+}
+
+.animate-note-1 {
+  animation: anime-note-float 1.8s ease-out infinite;
+}
+
+.animate-note-2 {
+  animation: anime-note-float 2.1s ease-out 0.6s infinite;
+}
