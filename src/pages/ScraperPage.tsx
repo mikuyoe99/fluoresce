@@ -91,6 +91,90 @@ function detectLocalTagsFromFilename(item: BaseItemDto): string[] {
   return tags
 }
 
+function parsePastedPageText(
+  rawText: string,
+  fallbackCode?: string,
+): ScrapedMetadata {
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+
+  const fc2 = rawText.match(/FC2[-_\s]?PPV[-_\s]?(\d{5,8})/i)
+  const codeMatch = rawText.match(/\b([A-Za-z]{2,6})-(\d{2,6})\b/)
+  const ignorePrefix = new Set(['H264', 'X264', 'H265', 'X265', 'HEVC', 'MPEG'])
+  const code = fc2
+    ? `FC2-PPV-${fc2[1]}`
+    : codeMatch && !ignorePrefix.has(codeMatch[1].toUpperCase())
+      ? `${codeMatch[1].toUpperCase()}-${codeMatch[2]}`
+      : (fallbackCode || '').toUpperCase()
+
+  const dateMatch =
+    rawText.match(
+      /(?:发行日期|發行日期|发布日期|Release\s*Date|日期)[：:\s]*((?:19|20)\d{2}[-/年]\d{1,2}[-/月]\d{1,2})/i,
+    ) || rawText.match(/\b((?:19|20)\d{2}-\d{2}-\d{2})\b/)
+  const releaseDate = dateMatch
+    ? dateMatch[1].replace(/[年/月]/g, '-').replace(/日/g, '')
+    : ''
+
+  // Extract title: prefer line containing code and some title text
+  const noiseWords =
+    /^(missav|javdb|javbus|首页|登录|注册|搜索|免费|收藏|分享|下载|播放|线路|全部|分类|女优|演员|标签|类型)$/i
+  const titleLine =
+    lines.find(
+      (l) =>
+        code &&
+        l.toUpperCase().includes(code) &&
+        l.length > code.length + 2 &&
+        l.length < 180,
+    ) ||
+    lines.find((l) => l.length >= 8 && l.length < 150 && !noiseWords.test(l)) ||
+    code
+
+  // Extract actors after label
+  const actors: string[] = []
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^(?:女优|女優|演员|演員|出演|Actress|Actors?)[：:\s]*(.*)$/i)
+    if (m) {
+      const rest = m[1].trim() || lines[i + 1] || ''
+      for (const part of rest.split(/[,，、/|]+|\s{2,}/)) {
+        const clean = part.trim()
+        if (clean && clean.length <= 20 && !noiseWords.test(clean) && !actors.includes(clean)) {
+          actors.push(clean)
+        }
+      }
+      break
+    }
+  }
+
+  // Extract genres/tags after label
+  const genres: string[] = []
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^(?:类型|類型|标签|標籤|类别|類別|Genres?|Tags?)[：:\s]*(.*)$/i)
+    if (m) {
+      const rest = m[1].trim() || lines[i + 1] || ''
+      for (const part of rest.split(/[,，、/|]+|\s{2,}/)) {
+        const clean = part.trim()
+        if (clean && clean.length <= 16 && !noiseWords.test(clean) && !genres.includes(clean)) {
+          genres.push(clean)
+        }
+      }
+      break
+    }
+  }
+
+  return {
+    code,
+    title: titleLine || code || '未命名影片',
+    overview:
+      lines.find((l) => l.length > 35 && l !== titleLine)?.slice(0, 400) || '',
+    coverUrl: '',
+    releaseDate,
+    actors: actors.slice(0, 12),
+    genres: genres.slice(0, 12),
+  }
+}
+
 function downloadNfoFile(meta: ScrapedMetadata) {
   const esc = (s: string) =>
     s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -151,6 +235,7 @@ export function ScraperPage() {
 
   const [savingToJellyfin, setSavingToJellyfin] = useState(false)
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
+  const [pastedHtmlText, setPastedHtmlText] = useState('')
 
   const { data: views } = useQuery({
     queryKey: ['scraper-views', session?.userId],
@@ -796,6 +881,37 @@ export function ScraperPage() {
                     ) : null}
                   </div>
                 ) : null}
+
+                {/* Paste Webpage Text Auto-Parser */}
+                <div className="space-y-2 rounded-xl border border-border/70 bg-background/40 p-3">
+                  <p className="text-xs font-medium text-foreground">
+                    粘贴网页文本自动解析（防拦截通用方案）
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    在打开的网页按 Ctrl+A 全选复制后粘贴到下方，自动拆解标题、番号、女优、标签与发行日期：
+                  </p>
+                  <textarea
+                    rows={3}
+                    value={pastedHtmlText}
+                    onChange={(e) => setPastedHtmlText(e.target.value)}
+                    placeholder="在此粘贴 Ctrl+A 复制的网页内容..."
+                    className="w-full rounded-lg border border-input bg-background/60 p-2 text-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  />
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={!pastedHtmlText.trim()}
+                    onClick={() => {
+                      const parsed = parsePastedPageText(pastedHtmlText, query)
+                      setMetadata(parsed)
+                      setScrapeError(null)
+                      setSaveMessage('已从粘贴内容自动提取元数据，请核对后点击「写入 Jellyfin」。')
+                    }}
+                  >
+                    <Wand2 className="size-3.5" />
+                    解析粘贴内容
+                  </Button>
+                </div>
 
                 {metadata ? (
                   <div className="space-y-4">
