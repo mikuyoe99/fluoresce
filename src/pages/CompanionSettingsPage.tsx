@@ -27,11 +27,11 @@ const DEFAULT_LINES = [
   '今天也要保持好心情哦 ♫',
 ]
 
-const CONFIG_KEY = 'fluoresce_companion_config_v1'
+const CONFIG_KEY = 'fluoresce_companion_config_v2'
 const SHOW_KEY = 'fluoresce_show_companion'
 
 const DEFAULT_CONFIG: CompanionConfig = {
-  mode: 'oneesan',
+  mode: 'live2d',
   size: 208,
   opacity: 100,
   position: 'right',
@@ -141,17 +141,17 @@ export function CompanionSettingsPage() {
               <div className="flex flex-wrap gap-2">
                 <Button
                   size="sm"
-                  variant={config.mode === 'oneesan' ? 'default' : 'outline'}
-                  onClick={() => updateConfig({ mode: 'oneesan' })}
-                >
-                  御姐立绘 / 自定义图
-                </Button>
-                <Button
-                  size="sm"
                   variant={config.mode === 'live2d' ? 'default' : 'outline'}
                   onClick={() => updateConfig({ mode: 'live2d' })}
                 >
-                  Live2D Widget
+                  Live2D 2D 看板娘 (推荐)
+                </Button>
+                <Button
+                  size="sm"
+                  variant={config.mode === 'oneesan' ? 'default' : 'outline'}
+                  onClick={() => updateConfig({ mode: 'oneesan' })}
+                >
+                  静态立绘 / 自定义图
                 </Button>
               </div>
             </div>

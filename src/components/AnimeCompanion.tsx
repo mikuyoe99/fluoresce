@@ -25,13 +25,13 @@ const DEFAULT_LINES = [
   '今天也要保持好心情哦 ♫',
 ]
 
-const CONFIG_KEY = 'fluoresce_companion_config_v1'
+const CONFIG_KEY = 'fluoresce_companion_config_v2'
 const LIVE2D_SCRIPT_ID = 'fluoresce-live2d-autoload'
 const LIVE2D_CDN =
   'https://fastly.jsdelivr.net/gh/stevenjoezhang/live2d-widget@latest/autoload.js'
 
 const DEFAULT_CONFIG: CompanionConfig = {
-  mode: 'oneesan',
+  mode: 'live2d',
   size: 208,
   opacity: 100,
   position: 'right',
@@ -259,20 +259,20 @@ export function AnimeCompanion({ isPlaying, onClose }: AnimeCompanionProps) {
               <div className="flex gap-2">
                 <Button
                   size="sm"
-                  variant={config.mode === 'oneesan' ? 'default' : 'outline'}
-                  onClick={() => updateConfig({ mode: 'oneesan' })}
-                >
-                  御姐立绘 / 自定义图
-                </Button>
-                <Button
-                  size="sm"
                   variant={config.mode === 'live2d' ? 'default' : 'outline'}
                   onClick={() => {
                     setLive2dError(false)
                     updateConfig({ mode: 'live2d' })
                   }}
                 >
-                  Live2D Widget
+                  Live2D 2D 看板娘 (推荐)
+                </Button>
+                <Button
+                  size="sm"
+                  variant={config.mode === 'oneesan' ? 'default' : 'outline'}
+                  onClick={() => updateConfig({ mode: 'oneesan' })}
+                >
+                  静态立绘 / 自定义图
                 </Button>
               </div>
             </div>
