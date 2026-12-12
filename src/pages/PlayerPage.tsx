@@ -82,7 +82,12 @@ export function PlayerPage() {
   const [subModalOpen, setSubModalOpen] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [onlyFavFilter, setOnlyFavFilter] = useState(false)
-  const [sidebarTagFilter, setSidebarTagFilter] = useState('')
+  const [studioFilter, setStudioFilter] = useState('')
+  const [monthFilter, setMonthFilter] = useState('')
+  const [actorFilter, setActorFilter] = useState('')
+  const [timeSortFilter, setTimeSortFilter] = useState<
+    'latest' | 'premiere_desc' | 'premiere_asc' | '30d' | '90d' | 'year'
+  >('latest')
   const [dirSubInfo, setDirSubInfo] = useState<{
     videoDir: string
     files: Array<{ name: string; filePath: string }>
@@ -236,18 +241,40 @@ export function PlayerPage() {
         userId: session!.userId,
         recursive: true,
         includeItemTypes: ['Movie', 'Video'],
-        limit: 120,
-        fields: ['PrimaryImageAspectRatio', 'OriginalTitle', 'Path', 'Genres'],
+        limit: 200,
+        fields: ['PrimaryImageAspectRatio', 'OriginalTitle', 'Path', 'Genres', 'People'],
       })
       return res.data.Items || []
     },
   })
 
-  const availableSidebarTags = useMemo(() => {
+  const studioPatterns: Record<string, RegExp> = {
+    S1: /(SSIS|SONE|SSNI|SNIS)[-_]?\d+/i,
+    IdeaPocket: /(IPZZ|IPX|IPZ)[-_]?\d+/i,
+    Moodyz: /(MIDV|MIDE|MIAA|MIAE|MIRD|MIMK)[-_]?\d+/i,
+    SOD: /(STARS|SDAB|SDNM|SDDE)[-_]?\d+/i,
+    Prestige: /(ABP|ABW|ABF)[-_]?\d+/i,
+    FALENO: /(FSDSS|FNS)[-_]?\d+/i,
+    'kawaii*': /(CAWD|KAWD)[-_]?\d+/i,
+    Premium: /(PRED|PGD)[-_]?\d+/i,
+    Madonna: /(JUL|JUQ|JUY)[-_]?\d+/i,
+    FC2: /FC2[-_\s]?PPV/i,
+  }
+
+  const availableMonths = useMemo(() => {
     const set = new Set<string>()
     for (const v of siblingVideos || []) {
-      for (const g of v.Genres || []) {
-        set.add(g)
+      const d = v.PremiereDate || v.DateCreated
+      if (d && /^\d{4}-\d{2}/.test(d)) set.add(d.slice(0, 7))
+    }
+    return Array.from(set).sort((a, b) => b.localeCompare(a))
+  }, [siblingVideos])
+
+  const availableActors = useMemo(() => {
+    const set = new Set<string>()
+    for (const v of siblingVideos || []) {
+      for (const p of v.People || []) {
+        if (p.Type === 'Actor' && p.Name) set.add(p.Name)
       }
     }
     return Array.from(set).sort()
@@ -267,31 +294,73 @@ export function PlayerPage() {
           isFav: Boolean(ep.UserData?.IsFavorite),
         }))
     }
-    return (siblingVideos || [])
-      .filter((v) => {
-        if (!v.Id) return false
-        if (onlyFavFilter && !v.UserData?.IsFavorite) return false
-        if (
-          sidebarTagFilter &&
-          !(v.Genres || []).includes(sidebarTagFilter)
-        ) {
-          return false
-        }
-        return true
-      })
-      .map((v) => ({
-        id: v.Id!,
-        name: v.Name || '未命名',
-        code: extractItemCode(v),
-        isFav: Boolean(v.UserData?.IsFavorite),
-      }))
+    const now = Date.now()
+    const currentYear = String(new Date().getFullYear())
+
+    const filtered = (siblingVideos || []).filter((v) => {
+      if (!v.Id) return false
+      if (onlyFavFilter && !v.UserData?.IsFavorite) return false
+      if (studioFilter) {
+        const inGenres = (v.Genres || []).some(
+          (g) => g.toLowerCase() === studioFilter.toLowerCase(),
+        )
+        const text = `${v.OriginalTitle || ''} ${v.Name || ''} ${v.Path || ''}`
+        const pat = studioPatterns[studioFilter]
+        if (!inGenres && !(pat && pat.test(text))) return false
+      }
+      if (monthFilter) {
+        const d = v.PremiereDate || v.DateCreated || ''
+        if (!d.startsWith(monthFilter)) return false
+      }
+      if (actorFilter) {
+        const hasActor = (v.People || []).some(
+          (p) => p.Type === 'Actor' && p.Name === actorFilter,
+        )
+        if (!hasActor) return false
+      }
+      if (timeSortFilter === '30d' || timeSortFilter === '90d') {
+        const days = timeSortFilter === '30d' ? 30 : 90
+        const d = v.PremiereDate || v.DateCreated
+        if (!d) return false
+        const diffDays = (now - new Date(d).getTime()) / (1000 * 60 * 60 * 24)
+        if (diffDays > days) return false
+      } else if (timeSortFilter === 'year') {
+        const d = v.PremiereDate || v.DateCreated || ''
+        if (!d.startsWith(currentYear)) return false
+      }
+      return true
+    })
+
+    if (timeSortFilter === 'premiere_desc') {
+      filtered.sort((a, b) =>
+        (b.PremiereDate || b.DateCreated || '').localeCompare(
+          a.PremiereDate || a.DateCreated || '',
+        ),
+      )
+    } else if (timeSortFilter === 'premiere_asc') {
+      filtered.sort((a, b) =>
+        (a.PremiereDate || a.DateCreated || '').localeCompare(
+          b.PremiereDate || b.DateCreated || '',
+        ),
+      )
+    }
+
+    return filtered.map((v) => ({
+      id: v.Id!,
+      name: v.Name || '未命名',
+      code: extractItemCode(v),
+      isFav: Boolean(v.UserData?.IsFavorite),
+    }))
   }, [
     isQueueMode,
     watchQueue,
     seasonEpisodes,
     siblingVideos,
     onlyFavFilter,
-    sidebarTagFilter,
+    studioFilter,
+    monthFilter,
+    actorFilter,
+    timeSortFilter,
   ])
 
   const toggleCurrentFavorite = async () => {
@@ -970,22 +1039,88 @@ export function PlayerPage() {
               </div>
 
               {!isQueueMode &&
-              !(seasonEpisodes && seasonEpisodes.length > 0) &&
-              availableSidebarTags.length > 0 ? (
-                <select
-                  value={sidebarTagFilter}
-                  onChange={(e) => setSidebarTagFilter(e.target.value)}
-                  className="w-full rounded-md border border-white/15 bg-black/50 px-2 py-1 text-xs text-white/90 outline-none"
-                >
-                  <option value="" className="bg-zinc-900">
-                    全部标签 ({siblingVideos?.length || 0})
-                  </option>
-                  {availableSidebarTags.map((tag) => (
-                    <option key={tag} value={tag} className="bg-zinc-900">
-                      {tag}
+              !(seasonEpisodes && seasonEpisodes.length > 0) ? (
+                <div className="grid grid-cols-2 gap-1.5">
+                  <select
+                    value={studioFilter}
+                    onChange={(e) => setStudioFilter(e.target.value)}
+                    className="rounded-md border border-white/15 bg-black/50 px-1.5 py-1 text-[11px] text-white/90 outline-none"
+                  >
+                    <option value="" className="bg-zinc-900">
+                      全部厂商
                     </option>
-                  ))}
-                </select>
+                    {Object.keys(studioPatterns).map((st) => (
+                      <option key={st} value={st} className="bg-zinc-900">
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={monthFilter}
+                    onChange={(e) => setMonthFilter(e.target.value)}
+                    className="rounded-md border border-white/15 bg-black/50 px-1.5 py-1 text-[11px] text-white/90 outline-none"
+                  >
+                    <option value="" className="bg-zinc-900">
+                      全部月份
+                    </option>
+                    {availableMonths.map((ym) => (
+                      <option key={ym} value={ym} className="bg-zinc-900">
+                        {ym}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={actorFilter}
+                    onChange={(e) => setActorFilter(e.target.value)}
+                    className="rounded-md border border-white/15 bg-black/50 px-1.5 py-1 text-[11px] text-white/90 outline-none"
+                  >
+                    <option value="" className="bg-zinc-900">
+                      全部女优
+                    </option>
+                    {availableActors.map((a) => (
+                      <option key={a} value={a} className="bg-zinc-900">
+                        {a}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={timeSortFilter}
+                    onChange={(e) =>
+                      setTimeSortFilter(
+                        e.target.value as
+                          | 'latest'
+                          | 'premiere_desc'
+                          | 'premiere_asc'
+                          | '30d'
+                          | '90d'
+                          | 'year',
+                      )
+                    }
+                    className="rounded-md border border-white/15 bg-black/50 px-1.5 py-1 text-[11px] text-white/90 outline-none"
+                  >
+                    <option value="latest" className="bg-zinc-900">
+                      最新入库
+                    </option>
+                    <option value="premiere_desc" className="bg-zinc-900">
+                      发行 新→旧
+                    </option>
+                    <option value="premiere_asc" className="bg-zinc-900">
+                      发行 旧→新
+                    </option>
+                    <option value="30d" className="bg-zinc-900">
+                      近 30 天
+                    </option>
+                    <option value="90d" className="bg-zinc-900">
+                      近 90 天
+                    </option>
+                    <option value="year" className="bg-zinc-900">
+                      今年
+                    </option>
+                  </select>
+                </div>
               ) : null}
             </div>
             <div className="flex-1 space-y-1 overflow-y-auto p-2 max-h-[calc(100vh-140px)]">
