@@ -414,7 +414,7 @@ export function PlayerPage() {
       })
       const data = await res.json()
       if (!res.ok || data.error) {
-        showToast(data.error || '删除失败')
+        window.alert(data.error || '删除失败')
         return
       }
 

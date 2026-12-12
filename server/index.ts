@@ -1468,8 +1468,15 @@ app.post('/api/jellyfin/delete-item', async (req, res) => {
 
     if (!delRes.ok && !deletedFile) {
       const detail = await delRes.text().catch(() => '')
+      console.warn(
+        `[delete-item] failed for ${itemId}: status=${delRes.status}, path=${diskPath}, detail=${detail}, unlinkError=${unlinkError}`,
+      )
+      const hint =
+        delRes.status === 401 || delRes.status === 403
+          ? '请在 Jellyfin 控制台 -> 用户 -> 允许删除媒体 中勾选权限，或重新登录后再试。'
+          : ''
       res.status(delRes.status).json({
-        error: `删除失败 (Jellyfin ${delRes.status}${detail ? `: ${detail}` : ''}${unlinkError ? `；文件删除失败: ${unlinkError}` : ''})`,
+        error: `删除失败 (Jellyfin ${delRes.status})${hint ? `：${hint}` : ''}${detail ? ` [${detail}]` : ''}${unlinkError ? `；本地文件: ${unlinkError}` : ''}`,
       })
       return
     }
