@@ -1,10 +1,11 @@
+import { useMemo } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { getGenreApi } from '@jellyfin/sdk/lib/utils/api/genre-api'
 import { getLibraryApi } from '@jellyfin/sdk/lib/utils/api/library-api'
 import { getPersonApi } from '@jellyfin/sdk/lib/utils/api/person-api'
 import { ItemFilter, ItemSortBy, SortOrder } from '@jellyfin/sdk/lib/generated-client/models'
-import { Tag, UserCheck, Sparkles } from 'lucide-react'
+import { Calendar, Sparkles, Tag, UserCheck } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { MediaCard } from '@/components/MediaCard'
 import { Button } from '@/components/ui/button'
@@ -17,6 +18,7 @@ export function BrowsePage() {
   const activeGenre = params.get('genre') || ''
   const activePerson = params.get('person') || ''
   const activeTag = params.get('tag') || ''
+  const activeMonth = params.get('month') || ''
   const activeFilter = params.get('filter') || ''
   const libraryId = params.get('libraryId') || undefined
 
@@ -47,7 +49,7 @@ export function BrowsePage() {
     },
   })
 
-  const { data: items, isLoading } = useQuery({
+  const { data: rawItems, isLoading } = useQuery({
     queryKey: [
       'browse-items',
       session?.userId,
@@ -74,24 +76,48 @@ export function BrowsePage() {
             ? [ItemSortBy.CommunityRating]
             : [ItemSortBy.DateCreated],
         sortOrder: [SortOrder.Descending],
-        limit: 60,
+        limit: 200,
         fields: ['PrimaryImageAspectRatio'],
       })
       return res.data.Items || []
     },
   })
 
-  const pageTitle = activePerson
-    ? `女优 / 演员：${activePerson}`
-    : activeGenre
-      ? `分类标签：${activeGenre}`
-      : activeTag
-        ? `自定义标签：${activeTag}`
-        : activeFilter === 'topRated'
-          ? '高分精选'
-          : activeFilter === 'unplayed'
-            ? '未观看内容'
-            : '分类与标签浏览'
+  const availableMonths = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const it of rawItems || []) {
+      const d = it.PremiereDate || it.DateCreated
+      if (!d) continue
+      const ym = d.slice(0, 7)
+      if (/^\d{4}-\d{2}$/.test(ym)) {
+        counts.set(ym, (counts.get(ym) || 0) + 1)
+      }
+    }
+    return Array.from(counts.entries()).sort((a, b) => b[0].localeCompare(a[0]))
+  }, [rawItems])
+
+  const items = useMemo(() => {
+    const list = rawItems || []
+    if (!activeMonth) return list.slice(0, 60)
+    return list.filter((it) => {
+      const d = it.PremiereDate || it.DateCreated || ''
+      return d.startsWith(activeMonth)
+    })
+  }, [rawItems, activeMonth])
+
+  const pageTitle = activeMonth
+    ? `按月筛选：${activeMonth}`
+    : activePerson
+      ? `女优 / 演员：${activePerson}`
+      : activeGenre
+        ? `分类标签：${activeGenre}`
+        : activeTag
+          ? `自定义标签：${activeTag}`
+          : activeFilter === 'topRated'
+            ? '高分精选'
+            : activeFilter === 'unplayed'
+              ? '未观看内容'
+              : '分类与标签浏览'
 
   return (
     <div className="space-y-6">
@@ -113,7 +139,11 @@ export function BrowsePage() {
             <Button
               size="sm"
               variant={
-                !activeGenre && !activePerson && !activeTag && !activeFilter
+                !activeGenre &&
+                !activePerson &&
+                !activeTag &&
+                !activeMonth &&
+                !activeFilter
                   ? 'default'
                   : 'outline'
               }
@@ -156,6 +186,29 @@ export function BrowsePage() {
                   className="h-7 px-2.5 text-xs"
                 >
                   {g.Name}
+                </Button>
+              </Link>
+            ))}
+          </div>
+        ) : null}
+
+        {availableMonths.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground mr-1">
+              <Calendar className="size-3.5" />
+              按月日期：
+            </span>
+            {availableMonths.slice(0, 16).map(([ym, count]) => (
+              <Link
+                key={ym}
+                to={`/browse?month=${encodeURIComponent(ym)}`}
+              >
+                <Button
+                  size="sm"
+                  variant={activeMonth === ym ? 'default' : 'secondary'}
+                  className="h-7 px-2.5 text-xs"
+                >
+                  {ym} ({count})
                 </Button>
               </Link>
             ))}

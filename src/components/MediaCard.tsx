@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { BaseItemDto } from '@jellyfin/sdk/lib/generated-client/models'
 import { Check, ListPlus, Play, Star } from 'lucide-react'
@@ -44,9 +44,18 @@ export function MediaCard({
       : 'Backdrop'
     : 'Primary'
 
+  const imageTag = isLandscape
+    ? item.ImageTags?.Thumb || item.BackdropImageTags?.[0]
+    : item.ImageTags?.Primary
+
   const imgUrl = getImageUrl(session.serverUrl, imageId, imageType, {
     maxWidth: isLandscape ? 640 : 400,
+    tag: imageTag || undefined,
   })
+
+  useEffect(() => {
+    setImgError(false)
+  }, [imgUrl])
 
   const progress = getPlaybackProgressPercent(item)
   const runtime = formatRuntimeTicks(item.RunTimeTicks)

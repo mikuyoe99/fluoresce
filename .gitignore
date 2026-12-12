@@ -26,3 +26,7 @@ dist-ssr
 # Runtime downloads and BT state
 downloads/
 server/bt-tasks.json
+
+# scraper 运行时缓存
+.cache/
+

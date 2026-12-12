@@ -77,13 +77,95 @@ npm run build
 
 ---
 
+## 无头浏览器刮削（Headless Scraping）
+
+MissAV / TorrentKitty / SubHD 这类站点会返回 Cloudflare 人机验证，普通 HTTP 请求拿不到内容。
+后端现在优先用**无头浏览器**（`puppeteer-core` + 系统已安装的 Chrome/Edge）抓取，失败才回退到 `undici`。
+
+实现文件：`server/browser.ts`，入口封装为 `scrapeFetch()`（`server/index.ts`）。
+
+### 环境变量
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `SCRAPER_BROWSER` | `1` | `0` 关闭浏览器抓取，只用 HTTP |
+| `CHROME_PATH` | 自动探测 | 指定 Chrome/Edge 路径 |
+| `SCRAPER_PROXY` | 系统代理 | 例如 `http://127.0.0.1:7897`，会传给浏览器 `--proxy-server` |
+| `SCRAPER_HEADLESS` | 有头 | `1` 强制无头（注意：Cloudflare 会识别无头特征，MissAV/SubHD 会失败） |
+| `SCRAPER_CF_MANUAL` | `0` | `1` 启用「手动过验证」：延长等待到 180 秒让你点完验证 |
+| `SCRAPER_USER_DATA_DIR` | `%TEMP%\fluoresce-headless-profile` | 浏览器 profile，`cf_clearance` cookie 会存在这里 |
+
+> **为什么默认是有头而不是无头**：实测 Cloudflare 只放行真正可见的浏览器窗口，
+> 且必须去掉 puppeteer 默认的 `--enable-automation`（否则 `navigator.webdriver`
+> 暴露，一直卡在验证页）。MissAV 对部分出口 IP 会下发**需要点击**的交互式验证，
+> 因此等待上限设为 180 秒：窗口里出现验证时手动点一下即可。
+> 验证通过后 `cf_clearance` 存在 profile 里，后续请求通常几秒内返回。
+>
+> 刮削时会出现一个 Chrome 窗口（单例复用，闲置 5 分钟自动关闭）。
+
+> 浏览器实例惰性启动、最多 2 个并发页、闲置 5 分钟自动关闭；服务退出时也会清理。
+
+### 手动过一次验证（被 CF 拦时）
+
+```bash
+# 1. 以「窗口可见 + 等待手动验证」模式启动
+set SCRAPER_CF_MANUAL=1
+npm run dev:server
+
+# 2. 触发预热，浏览器会弹出页面，手动点完人机验证
+curl -X POST http://localhost:3001/api/scraper/warmup -H "Content-Type: application/json" -d "{\"url\":\"https://missav.ai/\"}"
+
+# 3. 验证通过后 cookie 已写入 profile，可切回无头模式
+```
+
+### 相关接口
+
+- `GET /api/scraper/status` — 浏览器状态、Chrome 路径、代理、最近错误
+- `POST /api/scraper/warmup` — 打开页面等待验证通过（配合手动模式）
+- `POST /api/scrape`、`GET /api/torrents` — 返回体新增 `via: "browser" | "http"`，便于前端判断走了哪条通道
+- `POST /api/scrape/apply` — **一条龙**：浏览器刮削 → 写 NFO/封面 → 写入 Jellyfin 元数据 → 上传封面
+  ```json
+  { "query": "DLDSS-598", "itemId": "<jellyfin item id>", "serverUrl": "http://192.168.1.5:8096", "accessToken": "<token>" }
+  ```
+- `POST /api/jellyfin/apply-metadata` — 用前端已抓到的元数据写库，同时会落本地 NFO/封面并上传封面
+
+> 刮削页面的「一键刮削并入库」按钮就是调用 `/api/scrape/apply`；
+> 「写入 Jellyfin」按钮调用 `apply-metadata`，两者都会更新封面。
+
+### 实测（2026-12）
+
+| 站点 | 结果 |
+| --- | --- |
+| MissAV 详情页 | ✅ 验证后 8s 返回，标题/原名/简介/封面/女优/类型全部解析成功 |
+| TorrentKitty | ✅ `via=browser`，返回磁力列表 |
+| SubHD | ✅ 200 |
+| nowsecure.nl（CF 挑战测试站） | ✅ 3s 通过 |
+| 无头模式 / 离屏窗口 | ❌ 停在「请稍候…」，CF 验证脚本不执行 |
+
+> 解析逻辑在 `server/missav-parse.ts`：按 `div.text-secondary` 字段块取值，
+> 避免把侧边栏的「女优排行」「类型」导航链接当成元数据。
+
+### 命令行单独刮削
+
+不启动后端也能抓：
+
+```bash
+set SCRAPER_PROXY=http://127.0.0.1:7897
+npx tsx scripts/scrape-browser.ts DLDSS-487
+```
+
+输出单行 JSON，并把页面快照存到 `.cache/last-missav.html` 方便排查解析问题。
+
+---
+
 ## 目录结构
 
 ```text
 fluoresce/
 ├── public/                 # 静态资源
 ├── server/
-│   └── index.ts            # Express 后端（代理、元数据写入、BT 下载/流媒体、文件清洗）
+│   ├── index.ts            # Express 后端（代理、元数据写入、BT 下载/流媒体、文件清洗）
+│   └── browser.ts          # 无头浏览器抓取层（puppeteer-core + 系统 Chrome）
 ├── src/
 │   ├── components/         # UI 组件、AppShell、CommandPalette、AnimeCompanion 等
 │   ├── contexts/           # AuthContext、PreferencesContext

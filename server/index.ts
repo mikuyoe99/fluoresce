@@ -7,6 +7,27 @@ import cors from 'cors'
 import * as cheerio from 'cheerio'
 import { ProxyAgent } from 'undici'
 import WebTorrent from 'webtorrent'
+import {
+  closeBrowser,
+  fetchPageWithBrowser,
+  getBrowserStatus,
+  isBrowserScrapingEnabled,
+  isChallengeHtml,
+} from './browser.js'
+import { normalizeVideoCode, parseMissavPage } from './missav-parse.js'
+import {
+  applyMetadata,
+  coerceMetadata,
+  uploadPrimaryImage,
+  writeLocalAssets,
+} from './library-scrape.js'
+import {
+  getAutoState,
+  restoreWatch,
+  runAutoScrape,
+  startWatch,
+  stopWatch,
+} from './auto-scraper.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -98,21 +119,65 @@ function formatFetchError(err: unknown, fallback: string): string {
   return `${fallback}（${detail}）`
 }
 
+interface PageFetchResult {
+  status: number
+  html: string
+  finalUrl: string
+  via: 'browser' | 'http'
+}
+
+/**
+ * 抓取外部页面：优先走无头浏览器（可绕过 JS 人机验证），
+ * 浏览器不可用或失败时回退到 undici。
+ */
+async function scrapeFetch(url: string, selector?: string): Promise<PageFetchResult> {
+  if (isBrowserScrapingEnabled()) {
+    // 不做重试：Cloudflare 跳转后旧 page 会 detached，重试只会拿到失效 Frame。
+    // 单次长等待（180s）与 scripts/scrape-browser.ts 的行为保持一致。
+    try {
+      const result = await fetchPageWithBrowser(url, {
+        waitForSelector: selector,
+        timeoutMs: 60_000,
+        challengeTimeoutMs: 180_000,
+      })
+      if (!isChallengeHtml(result.html, result.status) && result.html.length > 500) {
+        return {
+          status: result.status,
+          html: result.html,
+          finalUrl: result.finalUrl,
+          via: 'browser',
+        }
+      }
+      console.warn(`[scrape] browser blocked (status ${result.status})`)
+    } catch (err) {
+      console.warn(`[scrape] browser failed: ${(err as Error).message}`)
+    }
+  }
+
+  const response = await externalFetch(url)
+  return {
+    status: response.status,
+    html: await response.text(),
+    finalUrl: response.url,
+    via: 'http',
+  }
+}
+
 function isAntiBotChallenge(status: number, html: string): boolean {
-  if (status === 403 || status === 503 || status === 429) return true
-  const lower = html.toLowerCase()
-  return (
-    lower.includes('cf-browser-verification') ||
-    lower.includes('challenge-platform') ||
-    lower.includes('<title>just a moment...</title>') ||
-    lower.includes('verify you are human')
-  )
+  // 交给浏览器模块做精确判断：正常页面里也可能出现 challenge-platform 字样，
+  // 旧的「全文包含关键字」判断会把正常页面误判成被拦截。
+  return isChallengeHtml(html, status)
 }
 
 function buildMissAvUrl(rawQuery: string): string {
   const trimmed = rawQuery.trim()
   if (/^https?:\/\//i.test(trimmed)) {
     return trimmed
+  }
+  // 能从文件名/乱七八糟的前缀里提取出标准番号，就直接拼详情页
+  const code = normalizeVideoCode(trimmed)
+  if (code) {
+    return `https://missav.ai/cn/${code.toLowerCase()}`
   }
   return `https://missav.ai/search/${encodeURIComponent(trimmed)}`
 }
@@ -126,6 +191,33 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, timestamp: new Date().toISOString() })
 })
 
+app.get('/api/scraper/status', (_req, res) => {
+  res.json(getBrowserStatus())
+})
+
+/**
+ * 预热浏览器：打开页面等待人机验证通过，把 cookie 写进浏览器 profile。
+ * 需要配合 SCRAPER_CF_MANUAL=1 使用（窗口可见，可手动点验证）。
+ */
+app.post('/api/scraper/warmup', async (req, res) => {
+  const url = String(req.body?.url || 'https://missav.ai/').trim()
+  try {
+    const result = await fetchPageWithBrowser(url, {
+      timeoutMs: 45_000,
+      challengeTimeoutMs: 180_000,
+    })
+    res.json({
+      ok: true,
+      status: result.status,
+      htmlLength: result.html.length,
+      finalUrl: result.finalUrl,
+      elapsedMs: result.elapsedMs,
+    })
+  } catch (err) {
+    res.json({ ok: false, error: (err as Error).message })
+  }
+})
+
 app.post('/api/scrape', async (req, res) => {
   const query = String(req.body?.query || '').trim()
   if (!query) {
@@ -136,70 +228,49 @@ app.post('/api/scrape', async (req, res) => {
   const targetUrl = buildMissAvUrl(query)
 
   try {
-    const response = await externalFetch(targetUrl)
-
-    const html = await response.text()
-    if (isAntiBotChallenge(response.status, html)) {
+    // 等详情面板（.text-secondary 字段块）挂载，比 og:title 晚
+    const page = await scrapeFetch(targetUrl, 'div.text-secondary')
+    const html = page.html
+    if (isAntiBotChallenge(page.status, html)) {
       res.json({
         blocked: true,
+        via: page.via,
         openUrl: targetUrl,
-        status: response.status,
+        status: page.status,
         message:
-          'MissAV 返回了人机验证/防护页面，无法由服务端自动抓取，请点击「打开网页」手动查看或完成验证。',
+          'MissAV 返回了人机验证/防护页面，无头浏览器也未能通过，请点击「打开网页」手动查看或完成验证。',
       })
       return
     }
 
-    if (!response.ok) {
+    if (page.status >= 400) {
       res.json({
         blocked: false,
+        via: page.via,
         openUrl: targetUrl,
-        error: `请求返回状态码 ${response.status}，请尝试直接打开网页确认链接。`,
+        error: `请求返回状态码 ${page.status}，请尝试直接打开网页确认链接。`,
       })
       return
     }
 
-    const $ = cheerio.load(html)
-    const ogTitle =
-      $('meta[property="og:title"]').attr('content')?.trim() ||
-      $('h1').first().text().trim() ||
-      $('title').text().trim()
-    const ogDesc =
-      $('meta[property="og:description"]').attr('content')?.trim() || ''
-    const ogImage =
-      $('meta[property="og:image"]').attr('content')?.trim() || ''
-
-    const genres: string[] = []
-    $('a[href*="/genres/"], a[href*="/tags/"]').each((_i, el) => {
-      const text = $(el).text().trim()
-      if (text && !genres.includes(text)) genres.push(text)
-    })
-
-    const actors: string[] = []
-    $('a[href*="/actresses/"]').each((_i, el) => {
-      const text = $(el).text().trim()
-      if (text && !actors.includes(text)) actors.push(text)
-    })
-
-    const releaseDate =
-      $('time').first().attr('datetime')?.trim() ||
-      $('time').first().text().trim() ||
-      ''
-
+    const parsed = parseMissavPage(html)
     const codeMatch = query.match(/[A-Za-z]{2,6}-\d{2,6}/i)
-    const code = codeMatch ? codeMatch[0].toUpperCase() : query.toUpperCase()
+    const code =
+      parsed.code || (codeMatch ? codeMatch[0].toUpperCase() : query.toUpperCase())
 
     res.json({
       blocked: false,
+      via: page.via,
       openUrl: targetUrl,
       metadata: {
         code,
-        title: ogTitle,
-        overview: ogDesc,
-        coverUrl: ogImage,
-        releaseDate,
-        actors: actors.slice(0, 12),
-        genres: genres.slice(0, 12),
+        title: parsed.title,
+        originalTitle: parsed.originalTitle,
+        overview: parsed.overview,
+        coverUrl: parsed.coverUrl,
+        releaseDate: parsed.releaseDate,
+        actors: parsed.actors,
+        genres: parsed.genres,
       },
     })
   } catch (err) {
@@ -208,6 +279,118 @@ app.post('/api/scrape', async (req, res) => {
       openUrl: targetUrl,
       error: formatFetchError(err, '无法连接到 MissAV，请检查网络或代理设置'),
     })
+  }
+})
+
+async function fetchImageBuffer(url: string): Promise<Buffer> {
+  const res = await externalFetch(url)
+  if (!res.ok) throw new Error(`图片请求失败 ${res.status}`)
+  return Buffer.from(await res.arrayBuffer())
+}
+
+/** 扫描后自动刮削：状态 */
+app.get('/api/scrape/auto/status', (_req, res) => {
+  res.json(getAutoState())
+})
+
+/** 扫描后自动刮削：立即跑一轮 */
+app.post('/api/scrape/auto', async (req, res) => {
+  const { serverUrl, accessToken, limit } = req.body || {}
+  if (!serverUrl || !accessToken) {
+    res.status(400).json({ error: '缺少 serverUrl / accessToken' })
+    return
+  }
+  try {
+    const result = await runAutoScrape(
+      { jfUrl: String(serverUrl), accessToken: String(accessToken), limit: Number(limit) || undefined },
+      'manual',
+      fetchImageBuffer,
+    )
+    res.json(result)
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message })
+  }
+})
+
+/** 扫描后自动刮削：开关常驻监听 */
+app.post('/api/scrape/auto/watch', (req, res) => {
+  const { enabled, serverUrl, accessToken, limit } = req.body || {}
+  if (enabled) {
+    if (!serverUrl || !accessToken) {
+      res.status(400).json({ error: '开启监听需要 serverUrl / accessToken' })
+      return
+    }
+    res.json(
+      startWatch({
+        jfUrl: String(serverUrl),
+        accessToken: String(accessToken),
+        limit: Number(limit) || undefined,
+      }),
+    )
+  } else {
+    res.json(stopWatch())
+  }
+})
+
+/**
+ * 一条龙：浏览器刮削 → 写 NFO/封面 → 写入 Jellyfin 元数据 → 上传封面
+ * body: { query, itemId, serverUrl, accessToken }
+ */
+app.post('/api/scrape/apply', async (req, res) => {
+  const { query, itemId, serverUrl, accessToken } = req.body || {}
+  if (!query || !itemId || !serverUrl || !accessToken) {
+    res.status(400).json({ error: '缺少必要参数（query/itemId/serverUrl/accessToken）' })
+    return
+  }
+
+  const base = String(serverUrl).replace(/\/+$/, '')
+  const targetUrl = buildMissAvUrl(String(query))
+
+  try {
+    const page = await scrapeFetch(targetUrl, 'div.text-secondary')
+    if (isAntiBotChallenge(page.status, page.html)) {
+      res.json({
+        blocked: true,
+        via: page.via,
+        openUrl: targetUrl,
+        message: 'MissAV 人机验证未通过，请先在窗口中手动完成验证后重试。',
+      })
+      return
+    }
+
+    const meta = parseMissavPage(page.html)
+    const code =
+      meta.code || String(query).match(/[A-Za-z]{2,10}-\d{2,6}/)?.[0]?.toUpperCase() || String(query).toUpperCase()
+    meta.code = code
+
+    const itemRes = await fetch(`${base}/Items/${itemId}`, {
+      headers: buildJellyfinHeaders(accessToken),
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!itemRes.ok) {
+      res.status(itemRes.status).json({ error: `读取条目失败 ${itemRes.status}` })
+      return
+    }
+    const item = (await itemRes.json()) as { Path?: string }
+    const itemPath = String(item.Path || '')
+
+    const assets = await writeLocalAssets(itemPath, code, meta, fetchImageBuffer)
+    await applyMetadata(base, accessToken, itemId, meta)
+    let coverUploaded = false
+    if (assets.coverPath) {
+      await uploadPrimaryImage(base, accessToken, itemId, fs.readFileSync(assets.coverPath))
+      coverUploaded = true
+    }
+
+    res.json({
+      ok: true,
+      via: page.via,
+      metadata: meta,
+      assets,
+      coverUploaded,
+    })
+  } catch (err) {
+    res.status(500).json({ error: formatFetchError(err, '刮削并入库失败') })
   }
 })
 
@@ -221,12 +404,12 @@ app.get('/api/torrents', async (req, res) => {
   const targetUrl = buildTorrentKittyUrl(query)
 
   try {
-    const response = await externalFetch(targetUrl)
-
-    const html = await response.text()
-    if (isAntiBotChallenge(response.status, html)) {
+    const page = await scrapeFetch(targetUrl, '#archiveResult')
+    const html = page.html
+    if (isAntiBotChallenge(page.status, html)) {
       res.json({
         blocked: true,
+        via: page.via,
         openUrl: targetUrl,
         items: [],
         message:
@@ -257,6 +440,7 @@ app.get('/api/torrents', async (req, res) => {
 
     res.json({
       blocked: false,
+      via: page.via,
       openUrl: targetUrl,
       items: items.slice(0, 30),
     })
@@ -304,47 +488,27 @@ app.post('/api/jellyfin/apply-metadata', async (req, res) => {
 
     const currentItem = (await itemRes.json()) as Record<string, unknown>
 
-    const updatedItem = {
-      ...currentItem,
-      Name: metadata.title || currentItem.Name,
-      OriginalTitle: metadata.code || currentItem.OriginalTitle,
-      Overview:
-        metadata.overview !== undefined
-          ? metadata.overview
-          : currentItem.Overview,
-      Genres: Array.isArray(metadata.genres)
-        ? metadata.genres
-        : currentItem.Genres,
-      Tags: Array.isArray(metadata.tags) ? metadata.tags : currentItem.Tags,
-      PremiereDate: metadata.releaseDate
-        ? new Date(metadata.releaseDate).toISOString()
-        : currentItem.PremiereDate,
-      People: Array.isArray(metadata.actors)
-        ? metadata.actors.map((name: string) => ({
-            Name: name,
-            Type: 'Actor',
-          }))
-        : currentItem.People,
+    // 只提交可写字段。之前把整个 BaseItemDto 原样回写会导致 500
+    // （Path/DateCreated/ImageTags 等只读字段会被拒绝）。
+    const code = String(metadata.code || '').toUpperCase()
+    const meta = coerceMetadata(metadata as Record<string, unknown>, code)
+    await applyMetadata(base, accessToken, itemId, meta)
+
+    // 顺手落本地 NFO/封面并把封面写进 Jellyfin（失败不影响元数据写入结果）
+    let assets = null
+    try {
+      const itemPath = String(currentItem.Path || '')
+      if (itemPath && code) {
+        assets = await writeLocalAssets(itemPath, code, meta, fetchImageBuffer)
+        if (assets.coverPath) {
+          await uploadPrimaryImage(base, accessToken, itemId, fs.readFileSync(assets.coverPath))
+        }
+      }
+    } catch (err) {
+      console.warn('[apply-metadata] 本地资源/封面处理失败:', (err as Error).message)
     }
 
-    const saveRes = await fetch(`${base}/Items/${itemId}`, {
-      method: 'POST',
-      headers: buildJellyfinHeaders(accessToken, {
-        'Content-Type': 'application/json',
-      }),
-      body: JSON.stringify(updatedItem),
-      signal: AbortSignal.timeout(10_000),
-    })
-
-    if (!saveRes.ok) {
-      const detail = await saveRes.text()
-      res
-        .status(saveRes.status)
-        .json({ error: `写入 Jellyfin 失败 (${saveRes.status}): ${detail}` })
-      return
-    }
-
-    res.json({ ok: true })
+    res.json({ ok: true, assets })
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : '写入 Jellyfin 元数据时出错',
@@ -1075,5 +1239,21 @@ app.get('/api/bt/stream/:infoHash', (req, res) => {
 })
 
 app.listen(PORT, () => {
+  const scraper = getBrowserStatus()
   console.log(`[Fluoresce API] running at http://localhost:${PORT}`)
+  console.log(
+    `[Fluoresce API] scraper: ${scraper.enabled ? 'headless browser' : 'http only'}` +
+      (scraper.enabled ? ` (${scraper.chromePath || 'Chrome 未找到'})` : ''),
+  )
+  // 恢复「扫描后自动刮削」监听
+  restoreWatch(fetchImageBuffer)
+})
+
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, () => {
+    void closeBrowser().finally(() => process.exit(0))
+  })
+}
+process.on('exit', () => {
+  void closeBrowser()
 })

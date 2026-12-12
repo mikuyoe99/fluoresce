@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getGenreApi } from '@jellyfin/sdk/lib/utils/api/genre-api'
 import { getLibraryApi } from '@jellyfin/sdk/lib/utils/api/library-api'
 import { getPersonApi } from '@jellyfin/sdk/lib/utils/api/person-api'
@@ -8,6 +8,7 @@ import { getUserViewApi } from '@jellyfin/sdk/lib/utils/api/user-view-api'
 import { ItemSortBy } from '@jellyfin/sdk/lib/generated-client/models'
 import {
   BarChart3,
+  Calendar,
   ChevronDown,
   ChevronRight,
   Dices,
@@ -20,6 +21,7 @@ import {
   HardDrive,
   Home,
   ListVideo,
+  Loader2,
   Lock,
   LogOut,
   Magnet,
@@ -57,6 +59,48 @@ function getLibraryIcon(collectionType?: string | null) {
 
 export function AppShell() {
   const { api, session, logout } = useAuth()
+  const queryClient = useQueryClient()
+  const [autoScraping, setAutoScraping] = useState(false)
+  const [autoScrapeMsg, setAutoScrapeMsg] = useState<string | null>(null)
+
+  const handleOneClickAutoScrape = async () => {
+    if (!session || autoScraping) return
+    setAutoScraping(true)
+    setAutoScrapeMsg('正在遍历未刮削影片...')
+    try {
+      const res = await fetch('/api/scrape/auto', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          serverUrl: session.serverUrl,
+          accessToken: session.accessToken,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok || data.error) {
+        setAutoScrapeMsg(data.error || '刮削失败')
+      } else {
+        const doneCount = data.updated ?? data.processed ?? data.count ?? ''
+        setAutoScrapeMsg(
+          doneCount !== ''
+            ? `遍历刮削完成（处理 ${doneCount} 部）`
+            : '遍历刮削完成！',
+        )
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['library-items'] }),
+          queryClient.invalidateQueries({ queryKey: ['latest-items'] }),
+          queryClient.invalidateQueries({ queryKey: ['browse-items'] }),
+          queryClient.invalidateQueries({ queryKey: ['sidebar-genres'] }),
+          queryClient.invalidateQueries({ queryKey: ['sidebar-actors'] }),
+        ])
+      }
+    } catch {
+      setAutoScrapeMsg('连接后端刮削服务失败')
+    } finally {
+      setAutoScraping(false)
+      window.setTimeout(() => setAutoScrapeMsg(null), 4000)
+    }
+  }
   const {
     theme,
     setTheme,
@@ -80,7 +124,9 @@ export function AppShell() {
   const [pinInput, setPinInput] = useState('')
   const [unlockInput, setUnlockInput] = useState('')
   const [unlockError, setUnlockError] = useState(false)
-  const [openMenu, setOpenMenu] = useState<'tags' | 'actors' | 'other' | 'resources' | null>('resources')
+  const [openMenu, setOpenMenu] = useState<
+    'tags' | 'actors' | 'months' | 'other' | 'resources' | null
+  >('resources')
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -150,6 +196,31 @@ export function AppShell() {
         limit: 16,
       })
       return res.data.Items || []
+    },
+  })
+
+  const { data: months } = useQuery({
+    queryKey: ['sidebar-months', session?.userId],
+    enabled: Boolean(api && session?.userId),
+    queryFn: async () => {
+      const res = await getLibraryApi(api!).getItems({
+        userId: session!.userId,
+        recursive: true,
+        includeItemTypes: ['Movie', 'Series', 'Video'],
+        limit: 500,
+      })
+      const counts = new Map<string, number>()
+      for (const it of res.data.Items || []) {
+        const rawDate = it.PremiereDate || it.DateCreated
+        if (!rawDate) continue
+        const ym = rawDate.slice(0, 7)
+        if (/^\d{4}-\d{2}$/.test(ym)) {
+          counts.set(ym, (counts.get(ym) || 0) + 1)
+        }
+      }
+      return Array.from(counts.entries())
+        .sort((a, b) => b[0].localeCompare(a[0]))
+        .slice(0, 18)
     },
   })
 
@@ -420,6 +491,44 @@ export function AppShell() {
           </div>
         ) : null}
 
+        {/* Submenu 2.5: Monthly Dates */}
+        <button
+          type="button"
+          onClick={() => setOpenMenu(openMenu === 'months' ? null : 'months')}
+          className="flex items-center justify-between rounded-lg px-2.5 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+        >
+          <span className="flex items-center gap-2.5">
+            <Calendar className="size-4" />
+            按月日期
+          </span>
+          {openMenu === 'months' ? (
+            <ChevronDown className="size-3.5" />
+          ) : (
+            <ChevronRight className="size-3.5" />
+          )}
+        </button>
+        {openMenu === 'months' ? (
+          <div className="ml-4 flex flex-col gap-0.5 border-l border-border/60 pl-2.5">
+            {months && months.length > 0 ? (
+              months.map(([ym, count]) => (
+                <Link
+                  key={ym}
+                  to={`/browse?month=${encodeURIComponent(ym)}`}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex items-center justify-between rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  <span>{ym}</span>
+                  <span className="text-[10px] opacity-70">{count}</span>
+                </Link>
+              ))
+            ) : (
+              <span className="px-2 py-1.5 text-xs text-muted-foreground/70">
+                暂无日期数据
+              </span>
+            )}
+          </div>
+        ) : null}
+
         {/* Submenu 3: Others */}
         <button
           type="button"
@@ -604,6 +713,30 @@ export function AppShell() {
           </form>
 
           <div className="ml-auto flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={autoScraping}
+              onClick={() => void handleOneClickAutoScrape()}
+              title="自动遍历媒体库中未刮削的影片并补全封面与元数据"
+              className="gap-1.5 text-xs"
+            >
+              {autoScraping ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Wand2 className="size-3.5 text-primary" />
+              )}
+              <span className="hidden sm:inline">
+                {autoScraping ? '刮削中...' : '一键刮削'}
+              </span>
+            </Button>
+
+            {autoScrapeMsg ? (
+              <span className="hidden text-xs text-primary xl:inline">
+                {autoScrapeMsg}
+              </span>
+            ) : null}
+
             <Button
               variant="ghost"
               size="sm"

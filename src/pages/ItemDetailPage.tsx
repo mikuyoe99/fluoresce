@@ -74,7 +74,11 @@ export function ItemDetailPage() {
         setCoverMsg('已截取视频画面并设为封面！')
         setPosterFailed(false)
         setBackdropFailed(false)
-        await queryClient.invalidateQueries({ queryKey: ['item-detail', id] })
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['item-detail', id] }),
+          queryClient.invalidateQueries({ queryKey: ['library-items'] }),
+          queryClient.invalidateQueries({ queryKey: ['latest-items'] }),
+        ])
       }
     } finally {
       setExtractingCover(false)
@@ -232,16 +236,21 @@ export function ItemDetailPage() {
   const backdropUrl = hasBackdrop
     ? getImageUrl(session.serverUrl, backdropTargetId, 'Backdrop', {
         maxWidth: 1600,
+        tag:
+          (item.BackdropImageTags?.[0] || item.ParentBackdropImageTags?.[0]) ??
+          undefined,
       })
     : hasPrimary
       ? getImageUrl(session.serverUrl, item.Id, 'Primary', {
           maxWidth: 1200,
+          tag: item.ImageTags?.Primary || undefined,
         })
       : null
 
   const posterUrl = hasPrimary
     ? getImageUrl(session.serverUrl, item.Id, 'Primary', {
         maxWidth: 500,
+        tag: item.ImageTags?.Primary || undefined,
       })
     : null
 

@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { BaseItemDto } from '@jellyfin/sdk/lib/generated-client/models'
 import { getLibraryApi } from '@jellyfin/sdk/lib/utils/api/library-api'
 import { getUserViewApi } from '@jellyfin/sdk/lib/utils/api/user-view-api'
@@ -23,6 +23,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { usePreferences } from '@/contexts/PreferencesContext'
+import { normalizeVideoCode } from '@/lib/video-code'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -64,26 +65,44 @@ function extractSearchCode(item: BaseItemDto): string {
   const fileName = item.Path ? item.Path.split(/[\\/]/).pop() || '' : ''
   const cleanFileName = fileName.replace(/\.[^/.]+$/, '')
   const candidates = [item.Name || '', cleanFileName]
-  const ignorePrefix = new Set(['H264', 'X264', 'H265', 'X265', 'HEVC', 'MPEG', 'MP4'])
 
   for (const text of candidates) {
-    const fc2Match = text.match(/FC2[-_\s]?PPV[-_\s]?(\d{5,8})/i)
-    if (fc2Match) return `FC2-PPV-${fc2Match[1]}`
-
-    const codeMatch = text.match(/\b([A-Za-z]{2,6})-(\d{2,6})\b/)
-    if (codeMatch && !ignorePrefix.has(codeMatch[1].toUpperCase())) {
-      return `${codeMatch[1].toUpperCase()}-${codeMatch[2]}`
-    }
+    const code = normalizeVideoCode(text)
+    if (code) return code
   }
 
   return (item.Name || cleanFileName || '').trim()
 }
 
+const STUDIO_PREFIX_MAP: Array<[RegExp, string]> = [
+  [/^(SSIS|SONE|SSNI|SNIS)-/i, 'S1'],
+  [/^(IPZZ|IPX|IPZ)-/i, 'IdeaPocket'],
+  [/^(MIDV|MIDE|MIAA|MIAE|MIRD|MIMK)-/i, 'Moodyz'],
+  [/^(STARS|SDAB|SDNM|SDDE)-/i, 'SOD'],
+  [/^(ABP|ABW|ABF)-/i, 'Prestige'],
+  [/^(FSDSS|FNS)-/i, 'FALENO'],
+  [/^(CAWD|KAWD)-/i, 'kawaii*'],
+  [/^(PRED|PGD)-/i, 'Premium'],
+  [/^(JUL|JUQ|JUY)-/i, 'Madonna'],
+  [/^FC2-PPV-/i, 'FC2'],
+]
+
+function detectStudioFromCode(code: string): string | null {
+  for (const [pattern, studio] of STUDIO_PREFIX_MAP) {
+    if (pattern.test(code)) return studio
+  }
+  return null
+}
+
 function detectLocalTagsFromFilename(item: BaseItemDto): string[] {
   const text = `${item.Name || ''} ${item.Path || ''}`
   const tags: string[] = []
+  const code = extractSearchCode(item)
+  const studio = detectStudioFromCode(code)
+  if (studio) tags.push(studio)
   if (/4k|2160p/i.test(text)) tags.push('4K')
   else if (/1080p/i.test(text)) tags.push('1080P')
+  if (/60fps/i.test(text)) tags.push('60FPS')
   if (/x265|h265|hevc/i.test(text)) tags.push('HEVC')
   if (/中字|chinesesub|sub|-c\b|_c\b/i.test(text)) tags.push('中字')
   if (/无码|uncensored/i.test(text)) tags.push('无码')
@@ -163,6 +182,11 @@ function parsePastedPageText(
     }
   }
 
+  const studio = detectStudioFromCode(code)
+  if (studio && !genres.includes(studio)) {
+    genres.unshift(studio)
+  }
+
   return {
     code,
     title: titleLine || code || '未命名影片',
@@ -201,6 +225,7 @@ ${meta.actors.map((a) => `  <actor><name>${esc(a)}</name></actor>`).join('\n')}
 export function ScraperPage() {
   const [params] = useSearchParams()
   const { api, session } = useAuth()
+  const queryClient = useQueryClient()
   const { downloaderConfig } = usePreferences()
   const [pushedMagnet, setPushedMagnet] = useState<string | null>(null)
 
@@ -236,6 +261,58 @@ export function ScraperPage() {
   const [savingToJellyfin, setSavingToJellyfin] = useState(false)
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
   const [pastedHtmlText, setPastedHtmlText] = useState('')
+
+  // 扫描后自动刮削（服务端常驻监听）
+  const [autoWatch, setAutoWatch] = useState(false)
+  const [autoBusy, setAutoBusy] = useState(false)
+
+  useEffect(() => {
+    let alive = true
+    fetch('/api/scrape/auto/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((s) => {
+        if (alive && s) setAutoWatch(Boolean(s.enabled))
+      })
+      .catch(() => null)
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  const toggleAutoWatch = async () => {
+    if (!session) return
+    setAutoBusy(true)
+    try {
+      const res = await fetch('/api/scrape/auto/watch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          autoWatch
+            ? { enabled: false }
+            : {
+                enabled: true,
+                serverUrl: session.serverUrl,
+                accessToken: session.accessToken,
+              },
+        ),
+      })
+      const data = await res.json()
+      if (data.error) {
+        setSaveMessage(data.error)
+      } else {
+        setAutoWatch(Boolean(data.enabled))
+        setSaveMessage(
+          data.enabled
+            ? '已开启：每次扫描媒体库结束后会自动刮削新条目'
+            : '已关闭扫描后自动刮削',
+        )
+      }
+    } catch {
+      setSaveMessage('切换自动刮削失败（后端服务未启动？）')
+    } finally {
+      setAutoBusy(false)
+    }
+  }
 
   const { data: views } = useQuery({
     queryKey: ['scraper-views', session?.userId],
@@ -355,6 +432,10 @@ export function ScraperPage() {
           scrapedTitle: data.metadata.title,
         },
       }))
+      void queryClient.invalidateQueries({ queryKey: ['library-items'] })
+      void queryClient.invalidateQueries({ queryKey: ['latest-items'] })
+      void queryClient.invalidateQueries({ queryKey: ['browse-items'] })
+      void queryClient.invalidateQueries({ queryKey: ['item-detail', item.Id] })
     } catch {
       setBatchStatus((prev) => ({
         ...prev,
@@ -506,9 +587,75 @@ export function ScraperPage() {
         setSaveMessage(data.error || '写入失败')
       } else {
         setSaveMessage('已成功将刮削元数据写入 Jellyfin！')
+        void queryClient.invalidateQueries({ queryKey: ['library-items'] })
+        void queryClient.invalidateQueries({ queryKey: ['latest-items'] })
+        void queryClient.invalidateQueries({ queryKey: ['browse-items'] })
+        void queryClient.invalidateQueries({
+          queryKey: ['item-detail', targetItemId.trim()],
+        })
       }
     } catch {
       setSaveMessage('写入 Jellyfin 请求失败')
+    } finally {
+      setSavingToJellyfin(false)
+    }
+  }
+
+  /**
+   * 一条龙：后端用无头浏览器重新抓取 → 写 NFO/封面 → 写入 Jellyfin → 上传封面。
+   * 与 handleApplyToJellyfin 的区别：不依赖前端已抓到的元数据，后端全流程负责。
+   */
+  const handleScrapeAndApply = async () => {
+    if (!session || !targetItemId.trim()) return
+    const code = (metadata?.code || query).trim()
+    if (!code) {
+      setSaveMessage('请先填写番号或搜索一次')
+      return
+    }
+    setSavingToJellyfin(true)
+    setSaveMessage('正在用浏览器刮削并入库，首次可能需要在弹出的窗口完成人机验证…')
+    try {
+      const res = await fetch('/api/scrape/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query: code,
+          itemId: targetItemId.trim(),
+          serverUrl: session.serverUrl,
+          accessToken: session.accessToken,
+        }),
+      })
+      const data = await res.json()
+      if (data.blocked) {
+        setSaveMessage(data.message || '人机验证未通过，请在弹出的浏览器窗口完成验证后重试')
+      } else if (!res.ok || data.error) {
+        setSaveMessage(data.error || '刮削入库失败')
+      } else {
+        const parts = ['已刮削并写入 Jellyfin']
+        if (data.assets?.nfoPath) parts.push('NFO 已保存')
+        if (data.coverUploaded) parts.push('封面已更新')
+        setSaveMessage(parts.join('，'))
+        if (data.metadata) {
+          setMetadata({
+            code: data.metadata.code,
+            title: data.metadata.title,
+            overview: data.metadata.overview,
+            coverUrl: data.metadata.coverUrl,
+            releaseDate: data.metadata.releaseDate,
+            actors: data.metadata.actors,
+            genres: data.metadata.genres,
+          } as ScrapedMetadata)
+        }
+        // 封面 tag 变了，让列表/详情重新拉取，避免继续显示缓存图
+        void queryClient.invalidateQueries({ queryKey: ['library-items'] })
+        void queryClient.invalidateQueries({ queryKey: ['latest-items'] })
+        void queryClient.invalidateQueries({ queryKey: ['browse-items'] })
+        void queryClient.invalidateQueries({
+          queryKey: ['item-detail', targetItemId.trim()],
+        })
+      }
+    } catch {
+      setSaveMessage('刮削入库请求失败')
     } finally {
       setSavingToJellyfin(false)
     }
@@ -618,6 +765,21 @@ export function ScraperPage() {
                     <Sparkles className="size-4" />
                   )}
                   一键批量刮削 ({filteredLibraryItems.length})
+                </Button>
+                <Button
+                  size="sm"
+                  variant={autoWatch ? 'default' : 'outline'}
+                  disabled={autoBusy}
+                  onClick={() => void toggleAutoWatch()}
+                  className="gap-1.5"
+                  title="Jellyfin 扫描媒体库结束后，后端自动刮削新条目（无需页面开着）"
+                >
+                  {autoBusy ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <Wand2 className="size-4" />
+                  )}
+                  {autoWatch ? '扫描后自动刮削：开' : '扫描后自动刮削：关'}
                 </Button>
               </div>
             </div>
@@ -995,6 +1157,20 @@ export function ScraperPage() {
                           <Save className="size-4" />
                         )}
                         写入 Jellyfin
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={!targetItemId.trim() || savingToJellyfin}
+                        onClick={() => void handleScrapeAndApply()}
+                        title="后端用浏览器重新刮削，写 NFO/封面并更新 Jellyfin"
+                      >
+                        {savingToJellyfin ? (
+                          <Loader2 className="size-4 animate-spin" />
+                        ) : (
+                          <Sparkles className="size-4" />
+                        )}
+                        一键刮削并入库
                       </Button>
                       <Button
                         size="sm"
