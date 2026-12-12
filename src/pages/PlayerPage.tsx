@@ -14,6 +14,7 @@ import {
   Gauge,
   Loader2,
   Music,
+  PanelLeft,
   PictureInPicture2,
   Radio,
   SkipForward,
@@ -75,6 +76,7 @@ export function PlayerPage() {
   } | null>(null)
   const [savingSubToDir, setSavingSubToDir] = useState(false)
   const [subModalOpen, setSubModalOpen] = useState(false)
+  const [sidebarOpen, setSidebarOpen] = useState(true)
   const [dirSubInfo, setDirSubInfo] = useState<{
     videoDir: string
     files: Array<{ name: string; filePath: string }>
@@ -219,6 +221,40 @@ export function PlayerPage() {
       return res.data.Items || []
     },
   })
+
+  const { data: siblingVideos } = useQuery({
+    queryKey: ['play-siblings', item?.ParentId, session?.userId],
+    enabled: Boolean(
+      api && session?.userId && item?.ParentId && item?.Type !== 'Episode',
+    ),
+    queryFn: async () => {
+      const res = await getLibraryApi(api!).getItems({
+        userId: session!.userId,
+        parentId: item!.ParentId!,
+        includeItemTypes: ['Movie', 'Video'],
+        limit: 40,
+        fields: ['PrimaryImageAspectRatio'],
+      })
+      return res.data.Items || []
+    },
+  })
+
+  const playlistItems = useMemo(() => {
+    if (isQueueMode && watchQueue.length > 0) {
+      return watchQueue.map((q) => ({ id: q.id, name: q.name }))
+    }
+    if (seasonEpisodes && seasonEpisodes.length > 0) {
+      return seasonEpisodes
+        .filter((ep) => ep.Id)
+        .map((ep) => ({
+          id: ep.Id!,
+          name: `${ep.IndexNumber ? `${ep.IndexNumber}. ` : ''}${ep.Name || ''}`,
+        }))
+    }
+    return (siblingVideos || [])
+      .filter((v) => v.Id)
+      .map((v) => ({ id: v.Id!, name: v.Name || '未命名' }))
+  }, [isQueueMode, watchQueue, seasonEpisodes, siblingVideos])
 
   const nextEpisode = useMemo(() => {
     if (isQueueMode && watchQueue.length > 0 && id) {
@@ -613,7 +649,16 @@ export function PlayerPage() {
   return (
     <div className="flex min-h-screen flex-col bg-black text-white">
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-black/80 px-4 py-3 backdrop-blur-md">
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-8 text-white hover:bg-white/10"
+            onClick={() => setSidebarOpen(!sidebarOpen)}
+            title="显示/隐藏左侧选片列表"
+          >
+            <PanelLeft className="size-4" />
+          </Button>
           <Button
             variant="ghost"
             size="sm"
@@ -819,7 +864,43 @@ export function PlayerPage() {
         </div>
       </header>
 
-      <div className="relative flex flex-1 items-center justify-center">
+      <div className="flex flex-1 min-h-0">
+        {/* Left Video Switcher Sidebar */}
+        {sidebarOpen && playlistItems.length > 0 ? (
+          <aside className="hidden w-68 shrink-0 flex-col border-r border-white/10 bg-zinc-950/90 md:flex">
+            <div className="border-b border-white/10 px-4 py-2.5 text-xs font-medium text-white/60">
+              {isQueueMode
+                ? `稍后观看队列 (${playlistItems.length})`
+                : seasonEpisodes && seasonEpisodes.length > 0
+                  ? `剧集选集 (${playlistItems.length})`
+                  : `同库其他视频 (${playlistItems.length})`}
+            </div>
+            <div className="flex-1 space-y-1 overflow-y-auto p-2 max-h-[calc(100vh-140px)]">
+              {playlistItems.map((pl) => {
+                const active = pl.id === id
+                return (
+                  <button
+                    key={pl.id}
+                    type="button"
+                    onClick={() =>
+                      navigate(`/play/${pl.id}${isQueueMode ? '?queue=1' : ''}`)
+                    }
+                    className={`w-full truncate rounded-lg px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-primary text-primary-foreground font-medium'
+                        : 'text-white/75 hover:bg-white/10 hover:text-white'
+                    }`}
+                    title={pl.name}
+                  >
+                    {pl.name}
+                  </button>
+                )
+              })}
+            </div>
+          </aside>
+        ) : null}
+
+        <div className="relative flex flex-1 items-center justify-center min-w-0">
         {buffering ? (
           <div className="pointer-events-none absolute z-10 flex items-center gap-2 rounded-full bg-black/70 px-4 py-2 text-sm text-white/90">
             <Loader2 className="size-4 animate-spin" />
@@ -906,6 +987,7 @@ export function PlayerPage() {
             />
           ) : null}
         </video>
+        </div>
       </div>
 
       {/* Dedicated Subtitle Bar Below Video (Windowed Mode) */}
