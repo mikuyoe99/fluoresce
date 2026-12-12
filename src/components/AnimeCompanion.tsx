@@ -35,7 +35,7 @@ const DEFAULT_CONFIG: CompanionConfig = {
   size: 208,
   opacity: 100,
   position: 'right',
-  customImg: '',
+  customImg: '/companion-summer.jpg',
   lines: DEFAULT_LINES,
 }
 
@@ -220,7 +220,7 @@ export function AnimeCompanion({ isPlaying, onClose }: AnimeCompanionProps) {
             ) : null}
 
             <img
-              src={config.customImg || '/companion-oneesan.jpg'}
+              src={config.customImg || '/companion-summer.jpg'}
               alt="Anime Companion"
               style={{ height: `${config.size}px` }}
               className={`w-auto rounded-2xl object-contain mix-blend-lighten drop-shadow-[0_12px_24px_rgba(99,102,241,0.35)] ${
@@ -329,6 +329,47 @@ export function AnimeCompanion({ isPlaying, onClose }: AnimeCompanionProps) {
                   onClick={() => updateConfig({ position: 'left' })}
                 >
                   左下角
+                </Button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">
+                内置立绘皮肤
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant={
+                    (config.customImg || '/companion-summer.jpg') ===
+                    '/companion-summer.jpg'
+                      ? 'default'
+                      : 'outline'
+                  }
+                  onClick={() =>
+                    updateConfig({
+                      customImg: '/companion-summer.jpg',
+                      mode: 'oneesan',
+                    })
+                  }
+                >
+                  夏日比基尼御姐
+                </Button>
+                <Button
+                  size="sm"
+                  variant={
+                    config.customImg === '/companion-oneesan.jpg'
+                      ? 'default'
+                      : 'outline'
+                  }
+                  onClick={() =>
+                    updateConfig({
+                      customImg: '/companion-oneesan.jpg',
+                      mode: 'oneesan',
+                    })
+                  }
+                >
+                  优雅礼服御姐
                 </Button>
               </div>
             </div>

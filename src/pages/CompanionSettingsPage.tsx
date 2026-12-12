@@ -35,7 +35,7 @@ const DEFAULT_CONFIG: CompanionConfig = {
   size: 208,
   opacity: 100,
   position: 'right',
-  customImg: '',
+  customImg: '/companion-summer.jpg',
   lines: DEFAULT_LINES,
 }
 
@@ -214,6 +214,47 @@ export function CompanionSettingsPage() {
 
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-muted-foreground">
+                内置立绘皮肤
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant={
+                    (config.customImg || '/companion-summer.jpg') ===
+                    '/companion-summer.jpg'
+                      ? 'default'
+                      : 'outline'
+                  }
+                  onClick={() =>
+                    updateConfig({
+                      customImg: '/companion-summer.jpg',
+                      mode: 'oneesan',
+                    })
+                  }
+                >
+                  夏日比基尼御姐
+                </Button>
+                <Button
+                  size="sm"
+                  variant={
+                    config.customImg === '/companion-oneesan.jpg'
+                      ? 'default'
+                      : 'outline'
+                  }
+                  onClick={() =>
+                    updateConfig({
+                      customImg: '/companion-oneesan.jpg',
+                      mode: 'oneesan',
+                    })
+                  }
+                >
+                  优雅礼服御姐
+                </Button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">
                 自定义立绘 / 动态 GIF（支持本地上传或图片 URL）
               </label>
               <div className="flex gap-2">
@@ -305,7 +346,7 @@ export function CompanionSettingsPage() {
               </div>
             ) : (
               <img
-                src={config.customImg || '/companion-oneesan.jpg'}
+                src={config.customImg || '/companion-summer.jpg'}
                 alt="Companion Preview"
                 style={{
                   height: `${Math.min(config.size, 260)}px`,
