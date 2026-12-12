@@ -12,15 +12,15 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 
 const STUDIO_PATTERNS: Record<string, RegExp> = {
-  S1: /\b(SSIS|SONE|SSNI|SNIS)[-_]?\d+/i,
-  IdeaPocket: /\b(IPZZ|IPX|IPZ)[-_]?\d+/i,
-  Moodyz: /\b(MIDV|MIDE|MIAA|MIAE|MIRD|MIMK)[-_]?\d+/i,
-  SOD: /\b(STARS|SDAB|SDNM|SDDE)[-_]?\d+/i,
-  Prestige: /\b(ABP|ABW|ABF)[-_]?\d+/i,
-  FALENO: /\b(FSDSS|FNS)[-_]?\d+/i,
-  'kawaii*': /\b(CAWD|KAWD)[-_]?\d+/i,
-  Premium: /\b(PRED|PGD)[-_]?\d+/i,
-  Madonna: /\b(JUL|JUQ|JUY)[-_]?\d+/i,
+  S1: /(SSIS|SONE|SSNI|SNIS)[-_]?\d+/i,
+  IdeaPocket: /(IPZZ|IPX|IPZ)[-_]?\d+/i,
+  Moodyz: /(MIDV|MIDE|MIAA|MIAE|MIRD|MIMK)[-_]?\d+/i,
+  SOD: /(STARS|SDAB|SDNM|SDDE)[-_]?\d+/i,
+  Prestige: /(ABP|ABW|ABF)[-_]?\d+/i,
+  FALENO: /(FSDSS|FNS)[-_]?\d+/i,
+  'kawaii*': /(CAWD|KAWD)[-_]?\d+/i,
+  Premium: /(PRED|PGD)[-_]?\d+/i,
+  Madonna: /(JUL|JUQ|JUY)[-_]?\d+/i,
   FC2: /FC2[-_\s]?PPV/i,
 }
 
@@ -65,7 +65,7 @@ export function BrowsePage() {
     },
   })
 
-  const { data: rawItems, isLoading } = useQuery({
+  const { data: rawItems, isLoading, error } = useQuery({
     queryKey: [
       'browse-items',
       session?.userId,
@@ -92,8 +92,8 @@ export function BrowsePage() {
             ? [ItemSortBy.CommunityRating]
             : [ItemSortBy.DateCreated],
         sortOrder: [SortOrder.Descending],
-        limit: 200,
-        fields: ['PrimaryImageAspectRatio', 'Genres', 'Path'],
+        limit: 1000,
+        fields: ['PrimaryImageAspectRatio', 'Genres', 'Tags', 'Path'],
       })
       return res.data.Items || []
     },
@@ -123,10 +123,12 @@ export function BrowsePage() {
     if (activeStudio) {
       const pattern = STUDIO_PATTERNS[activeStudio]
       list = list.filter((it) => {
-        const inGenres = (it.Genres || []).some(
-          (g) => g.toLowerCase() === activeStudio.toLowerCase(),
-        )
-        if (inGenres) return true
+        const inGenresOrTags = [
+          ...(it.Genres || []),
+          ...(it.Tags || []),
+          ...(it.Studios?.map((s) => s.Name || '') || []),
+        ].some((g) => g.toLowerCase() === activeStudio.toLowerCase())
+        if (inGenresOrTags) return true
         const text = `${it.OriginalTitle || ''} ${it.Name || ''} ${it.Path || ''}`
         return pattern ? pattern.test(text) : false
       })
@@ -288,6 +290,12 @@ export function BrowsePage() {
           </div>
         ) : null}
       </div>
+
+      {error ? (
+        <div className="rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive">
+          筛选请求失败：{error instanceof Error ? error.message : '请检查 Jellyfin 连接'}
+        </div>
+      ) : null}
 
       {isLoading ? (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
