@@ -36,10 +36,7 @@ export function normalizeServerUrl(url: string): string {
  */
 export function resolveApiBaseUrl(serverUrl: string): string {
   const normalized = normalizeServerUrl(serverUrl)
-  if (
-    import.meta.env.DEV &&
-    normalized === normalizeServerUrl(DEFAULT_SERVER_URL)
-  ) {
+  if (normalized === normalizeServerUrl(DEFAULT_SERVER_URL)) {
     return `${window.location.origin}/jf`
   }
   return normalized

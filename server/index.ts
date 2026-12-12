@@ -1489,7 +1489,67 @@ app.post('/api/jellyfin/delete-item', async (req, res) => {
   }
 })
 
-app.listen(PORT, () => {
+// Production: proxy /jf -> Jellyfin & serve built dist/ SPA
+const JELLYFIN_TARGET = (
+  process.env.VITE_JELLYFIN_URL || 'http://192.168.1.5:8096'
+).replace(/\/+$/, '')
+
+app.use('/jf', async (req, res) => {
+  try {
+    const targetUrl = `${JELLYFIN_TARGET}${req.url}`
+    const headers: Record<string, string> = {}
+    for (const [k, v] of Object.entries(req.headers)) {
+      if (
+        v &&
+        !['host', 'connection', 'content-length'].includes(k.toLowerCase())
+      ) {
+        headers[k] = Array.isArray(v) ? v.join(', ') : v
+      }
+    }
+    const hasBody = !['GET', 'HEAD'].includes(req.method)
+    const body = hasBody
+      ? req.body && Object.keys(req.body).length > 0
+        ? JSON.stringify(req.body)
+        : undefined
+      : undefined
+
+    const upstream = await fetch(targetUrl, {
+      method: req.method,
+      headers,
+      body,
+    })
+    res.status(upstream.status)
+    upstream.headers.forEach((val, key) => {
+      if (!['content-encoding', 'transfer-encoding'].includes(key.toLowerCase())) {
+        res.setHeader(key, val)
+      }
+    })
+    if (upstream.body) {
+      const { Readable } = await import('stream')
+      Readable.fromWeb(upstream.body as never).pipe(res)
+    } else {
+      res.end()
+    }
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Jellyfin proxy error',
+    })
+  }
+})
+
+const DIST_DIR = path.resolve(process.cwd(), 'dist')
+if (fs.existsSync(DIST_DIR)) {
+  app.use(express.static(DIST_DIR))
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api') || req.path.startsWith('/jf')) {
+      next()
+      return
+    }
+    res.sendFile(path.join(DIST_DIR, 'index.html'))
+  })
+}
+
+app.listen(PORT, '0.0.0.0', () => {
   const scraper = getBrowserStatus()
   console.log(`[Fluoresce API] running at http://localhost:${PORT}`)
   console.log(

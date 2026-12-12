@@ -1,0 +1,14 @@
+services:
+  fluoresce:
+    build: .
+    container_name: fluoresce
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      - API_PORT=3001
+      - VITE_JELLYFIN_URL=http://192.168.1.5:8096
+    volumes:
+      - ./downloads:/app/downloads
+      # 如需直接读写 Jellyfin 媒体目录，可按实际路径挂载，例如：
+      # - /path/to/jellyfin/media:/media

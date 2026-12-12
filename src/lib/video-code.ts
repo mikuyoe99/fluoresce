@@ -16,8 +16,13 @@ export function normalizeVideoCode(input: string): string | null {
   if (!input) return null
   let text = String(input).trim().replace(/\.[a-z0-9]{2,4}$/i, '')
 
+  // 去掉 [电影天堂www.dytt89.com] / 【某某站】 这类站点标签
+  text = text.replace(/\[[^\]]*\]/g, ' ').replace(/【[^】]*】/g, ' ')
+
   const at = text.lastIndexOf('@')
   if (at >= 0) text = text.slice(at + 1)
+
+  if (/www\.|\.(com|xyz|net|org|cc|tv|me|top|vip)\b/i.test(text)) return null
 
   const fc2 = text.match(/FC2[-_\s]?PPV[-_\s]?(\d{5,8})/i)
   if (fc2) return `FC2-PPV-${fc2[1]}`

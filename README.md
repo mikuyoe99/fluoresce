@@ -118,6 +118,18 @@ curl -X POST http://localhost:3001/api/scraper/warmup -H "Content-Type: applicat
 # 3. 验证通过后 cookie 已写入 profile，可切回无头模式
 ```
 
+### 扫描后自动刮削
+
+后端常驻监听 Jellyfin 的「扫描媒体库」任务（轮询 `/ScheduledTasks`，20s 一次），
+检测到任务从 Running 变 Idle 后，自动把「名字还是文件名 / 没有简介」的条目刮一遍：
+浏览器抓 missav → 写 NFO/封面 → 写入 Jellyfin → 上传封面。
+
+- 页面开关：刮削页 → 媒体库模式 → **「扫描后自动刮削：开/关」**
+- 接口：`POST /api/scrape/auto/watch`（开关，`{ enabled, serverUrl, accessToken, limit? }`）
+- 立即执行一轮：`POST /api/scrape/auto`（`{ serverUrl, accessToken, limit? }`）
+- 进度查询：`GET /api/scrape/auto/status`
+- 开关状态持久化在 `.cache/auto-scrape.json`，服务重启后自动恢复
+
 ### 相关接口
 
 - `GET /api/scraper/status` — 浏览器状态、Chrome 路径、代理、最近错误

@@ -61,9 +61,15 @@ export function normalizeVideoCode(input: string): string | null {
   if (!input) return null
   let text = String(input).trim().replace(/\.[a-z0-9]{2,4}$/i, '')
 
+  // 去掉 [电影天堂www.dytt89.com] / 【某某站】 这类站点标签，避免把站名当番号
+  text = text.replace(/\[[^\]]*\]/g, ' ').replace(/【[^】]*】/g, ' ')
+
   // 去掉 xxx.com@ / xxx.xyz@ 这类站点前缀，取最后一个 @ 之后
   const at = text.lastIndexOf('@')
   if (at >= 0) text = text.slice(at + 1)
+
+  // 剩余文本里还带域名特征（www. / .com / .xyz）就不当番号，交给搜索
+  if (/www\.|\.(com|xyz|net|org|cc|tv|me|top|vip)\b/i.test(text)) return null
 
   const fc2 = text.match(/FC2[-_\s]?PPV[-_\s]?(\d{5,8})/i)
   if (fc2) return `FC2-PPV-${fc2[1]}`
