@@ -37,7 +37,7 @@ import {
   X,
 } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
-import { usePreferences } from '@/contexts/PreferencesContext'
+import { usePreferences, type ThemePreset } from '@/contexts/PreferencesContext'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { CommandPalette } from '@/components/CommandPalette'
@@ -57,6 +57,8 @@ function getLibraryIcon(collectionType?: string | null) {
 export function AppShell() {
   const { api, session, logout } = useAuth()
   const {
+    theme,
+    setTheme,
     privacyBlur,
     togglePrivacyBlur,
     watchQueue,
@@ -492,7 +494,34 @@ export function AppShell() {
           看板娘配置
         </NavLink>
 
-        <div className="px-2">
+        <div className="px-2 pt-2">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-[11px] font-medium text-muted-foreground">
+              主题配色
+            </span>
+            <div className="flex items-center gap-1.5">
+              {(
+                [
+                  { id: 'violet', label: '极光紫', color: 'bg-indigo-500' },
+                  { id: 'cyan', label: '赛博青', color: 'bg-cyan-400' },
+                  { id: 'sakura', label: '樱花粉', color: 'bg-pink-400' },
+                  { id: 'gold', label: '暗夜金', color: 'bg-amber-400' },
+                ] as { id: ThemePreset; label: string; color: string }[]
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  title={t.label}
+                  onClick={() => setTheme(t.id)}
+                  className={`size-4 rounded-full ${t.color} transition-transform cursor-pointer ${
+                    theme === t.id
+                      ? 'scale-125 ring-2 ring-white ring-offset-1 ring-offset-background'
+                      : 'opacity-70 hover:opacity-100'
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
           <p className="truncate text-sm font-medium text-foreground">
             {session?.username}
           </p>

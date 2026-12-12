@@ -14,7 +14,11 @@ export interface DownloaderConfig {
   secret?: string
 }
 
+export type ThemePreset = 'violet' | 'cyan' | 'sakura' | 'gold'
+
 interface PreferencesContextValue {
+  theme: ThemePreset
+  setTheme: (theme: ThemePreset) => void
   privacyBlur: boolean
   togglePrivacyBlur: () => void
   watchQueue: QueueItem[]
@@ -35,10 +39,26 @@ const QUEUE_KEY = 'fluoresce_watch_queue'
 const DOWNLOADER_KEY = 'fluoresce_downloader_config'
 const PIN_KEY = 'fluoresce_pin_code'
 const LOCKED_KEY = 'fluoresce_is_locked'
+const THEME_KEY = 'fluoresce_theme_preset'
 
 const PreferencesContext = createContext<PreferencesContextValue | null>(null)
 
 export function PreferencesProvider({ children }: { children: React.ReactNode }) {
+  const [theme, setThemeState] = useState<ThemePreset>(
+    () => (localStorage.getItem(THEME_KEY) as ThemePreset) || 'violet',
+  )
+
+  useEffect(() => {
+    localStorage.setItem(THEME_KEY, theme)
+    if (theme === 'violet') {
+      document.documentElement.removeAttribute('data-theme')
+    } else {
+      document.documentElement.setAttribute('data-theme', theme)
+    }
+  }, [theme])
+
+  const setTheme = (next: ThemePreset) => setThemeState(next)
+
   const [privacyBlur, setPrivacyBlur] = useState<boolean>(() => {
     return localStorage.getItem(PRIVACY_KEY) === '1'
   })
@@ -132,6 +152,8 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
   return (
     <PreferencesContext.Provider
       value={{
+        theme,
+        setTheme,
         privacyBlur,
         togglePrivacyBlur,
         watchQueue,

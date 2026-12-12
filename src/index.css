@@ -49,6 +49,22 @@
   --radius: 0.625rem;
 }
 
+:root[data-theme="cyan"] {
+  --primary: oklch(0.76 0.14 200);
+  --ring: oklch(0.76 0.14 200);
+}
+
+:root[data-theme="sakura"] {
+  --primary: oklch(0.74 0.17 350);
+  --ring: oklch(0.74 0.17 350);
+}
+
+:root[data-theme="gold"] {
+  --primary: oklch(0.78 0.15 80);
+  --primary-foreground: oklch(0.15 0.02 80);
+  --ring: oklch(0.78 0.15 80);
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
