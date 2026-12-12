@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { X } from 'lucide-react'
+import React, { useRef, useState } from 'react'
+import { ImagePlus, RotateCcw, X } from 'lucide-react'
 
 interface AnimeCompanionProps {
   isPlaying: boolean
@@ -8,24 +8,72 @@ interface AnimeCompanionProps {
 
 const MOOD_LINES = [
   '一起看片超开心 ♪',
-  '这波节奏跟上了！',
+  '这波节奏完全跟上了！',
   '记得喝口水休息一下哦 ~',
   '高能名场面预警 ★',
-  '情绪价值拉满中 ♫',
+  '今天也要元气满满呀 ♫',
 ]
+
+const CUSTOM_AVATAR_KEY = 'fluoresce_companion_custom_img'
 
 export function AnimeCompanion({ isPlaying, onClose }: AnimeCompanionProps) {
   const [lineIdx, setLineIdx] = useState(0)
+  const [customImg, setCustomImg] = useState<string>(
+    () => localStorage.getItem(CUSTOM_AVATAR_KEY) || '',
+  )
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   const handleClick = () => {
     setLineIdx((prev) => (prev + 1) % MOOD_LINES.length)
   }
 
+  const handleUploadImage = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setCustomImg(reader.result)
+        localStorage.setItem(CUSTOM_AVATAR_KEY, reader.result)
+      }
+    }
+    reader.readAsDataURL(file)
+  }
+
   return (
     <div className="pointer-events-auto fixed right-5 bottom-16 z-30 flex flex-col items-end gap-1.5 select-none">
-      {/* Speech Bubble */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={handleUploadImage}
+      />
+
+      {/* Speech Bubble + Controls */}
       <div className="relative flex items-center gap-1.5 rounded-2xl border border-primary/40 bg-black/75 px-3 py-1.5 text-xs text-white shadow-lg backdrop-blur-md">
         <span>{isPlaying ? MOOD_LINES[lineIdx] : '暂停休息中 ~'}</span>
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          className="rounded-full p-0.5 text-white/60 hover:bg-white/15 hover:text-white cursor-pointer"
+          title="上传自定义立绘 / GIF"
+        >
+          <ImagePlus className="size-3" />
+        </button>
+        {customImg ? (
+          <button
+            type="button"
+            onClick={() => {
+              setCustomImg('')
+              localStorage.removeItem(CUSTOM_AVATAR_KEY)
+            }}
+            className="rounded-full p-0.5 text-white/60 hover:bg-white/15 hover:text-white cursor-pointer"
+            title="恢复默认二次元看板娘"
+          >
+            <RotateCcw className="size-3" />
+          </button>
+        ) : null}
         {onClose ? (
           <button
             type="button"
@@ -38,125 +86,190 @@ export function AnimeCompanion({ isPlaying, onClose }: AnimeCompanionProps) {
         ) : null}
       </div>
 
-      {/* Dancing Anime Character */}
+      {/* Dancing Anime Girl */}
       <button
         type="button"
         onClick={handleClick}
         title="点击互动"
-        className="relative flex size-32 items-end justify-center bg-transparent focus:outline-none cursor-pointer"
+        className="relative flex h-44 w-36 items-end justify-center bg-transparent focus:outline-none cursor-pointer"
       >
         {isPlaying ? (
           <>
-            <span className="animate-note-1 pointer-events-none absolute top-2 left-3 text-sm text-pink-400">
+            <span className="animate-note-1 pointer-events-none absolute top-2 left-2 text-base text-pink-400">
               ♪
             </span>
-            <span className="animate-note-2 pointer-events-none absolute top-4 right-2 text-sm text-indigo-300">
+            <span className="animate-note-2 pointer-events-none absolute top-6 right-1 text-base text-sky-300">
               ♫
             </span>
           </>
         ) : null}
 
-        <svg
-          viewBox="0 0 140 140"
-          className={`h-28 w-28 drop-shadow-[0_8px_16px_rgba(0,0,0,0.65)] ${
-            isPlaying ? 'animate-anime-dance' : 'animate-anime-idle'
-          }`}
-        >
-          {/* Twin tails */}
-          <path
-            d="M38 55 C20 68, 18 98, 28 112 C34 102, 36 86, 42 74 Z"
-            fill="#6366f1"
+        {customImg ? (
+          <img
+            src={customImg}
+            alt="Anime Companion"
+            className={`max-h-40 w-auto object-contain drop-shadow-[0_10px_18px_rgba(0,0,0,0.75)] ${
+              isPlaying ? 'animate-anime-dance' : 'animate-anime-idle'
+            }`}
           />
-          <path
-            d="M102 55 C120 68, 122 98, 112 112 C106 102, 104 86, 98 74 Z"
-            fill="#6366f1"
-          />
+        ) : (
+          <svg
+            viewBox="0 0 160 210"
+            className={`h-44 w-36 drop-shadow-[0_10px_18px_rgba(0,0,0,0.7)] ${
+              isPlaying ? 'animate-anime-dance' : 'animate-anime-idle'
+            }`}
+          >
+            <defs>
+              <linearGradient id="hairGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#a5b4fc" />
+                <stop offset="55%" stopColor="#6366f1" />
+                <stop offset="100%" stopColor="#4338ca" />
+              </linearGradient>
+              <linearGradient id="dressGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#312e81" />
+                <stop offset="100%" stopColor="#1e1b4b" />
+              </linearGradient>
+              <linearGradient id="eyeGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#312e81" />
+                <stop offset="60%" stopColor="#6366f1" />
+                <stop offset="100%" stopColor="#f472b6" />
+              </linearGradient>
+            </defs>
 
-          {/* Left Arm + Glowstick */}
-          <g className={isPlaying ? 'animate-arm-left' : ''}>
+            {/* Back Twin-Tails Hair */}
+            <g className={isPlaying ? 'animate-hair-sway' : ''}>
+              <path
+                d="M52 46 C22 60, 14 112, 26 146 C36 132, 38 104, 48 80 Z"
+                fill="url(#hairGrad)"
+              />
+              <path
+                d="M108 46 C138 60, 146 112, 134 146 C124 132, 122 104, 112 80 Z"
+                fill="url(#hairGrad)"
+              />
+              {/* Hair Ribbons */}
+              <circle cx="50" cy="48" r="5" fill="#f472b6" />
+              <circle cx="110" cy="48" r="5" fill="#f472b6" />
+            </g>
+
+            {/* Slender Legs & Knee-High Socks */}
+            <path d="M68 142 L65 196" stroke="#fde8dc" strokeWidth="9" strokeLinecap="round" />
+            <path d="M92 142 L95 196" stroke="#fde8dc" strokeWidth="9" strokeLinecap="round" />
+            <path d="M66 164 L65 196" stroke="#1e1b4b" strokeWidth="9.5" strokeLinecap="round" />
+            <path d="M94 164 L95 196" stroke="#1e1b4b" strokeWidth="9.5" strokeLinecap="round" />
+            <ellipse cx="64" cy="198" rx="6" ry="3.5" fill="#f472b6" />
+            <ellipse cx="96" cy="198" rx="6" ry="3.5" fill="#f472b6" />
+
+            {/* Left Arm + Pink Glowstick */}
+            <g className={isPlaying ? 'animate-arm-left' : ''}>
+              <path
+                d="M62 92 C48 96, 36 88, 28 74"
+                stroke="#fde8dc"
+                strokeWidth="7"
+                strokeLinecap="round"
+                fill="none"
+              />
+              <rect
+                x="18"
+                y="50"
+                width="6"
+                height="24"
+                rx="3"
+                transform="rotate(-22 21 62)"
+                fill="#f472b6"
+              />
+            </g>
+
+            {/* Right Arm + Cyan Glowstick */}
+            <g className={isPlaying ? 'animate-arm-right' : ''}>
+              <path
+                d="M98 92 C112 96, 124 88, 132 74"
+                stroke="#fde8dc"
+                strokeWidth="7"
+                strokeLinecap="round"
+                fill="none"
+              />
+              <rect
+                x="136"
+                y="50"
+                width="6"
+                height="24"
+                rx="3"
+                transform="rotate(22 139 62)"
+                fill="#38bdf8"
+              />
+            </g>
+
+            {/* Torso / Sailor Idol Outfit */}
             <path
-              d="M48 92 L26 76"
-              stroke="#fde6d8"
-              strokeWidth="8"
+              d="M64 84 L96 84 L100 116 L60 116 Z"
+              fill="#f8fafc"
+            />
+            {/* Sailor Collar & Ribbon */}
+            <path d="M63 84 L80 98 L97 84 Z" fill="#4f46e5" />
+            <path d="M74 96 L86 96 L83 106 L77 106 Z" fill="#f472b6" />
+
+            {/* Pleated Skirt */}
+            <path
+              d="M60 114 L100 114 L114 146 L46 146 Z"
+              fill="url(#dressGrad)"
+              stroke="#818cf8"
+              strokeWidth="1.5"
+            />
+            <path d="M51 140 L109 140" stroke="#f472b6" strokeWidth="2.5" />
+
+            {/* Neck */}
+            <rect x="75" y="74" width="10" height="12" rx="4" fill="#fde8dc" />
+
+            {/* Refined Anime Face / Chin */}
+            <path
+              d="M54 44 C54 24, 106 24, 106 44 C106 64, 92 77, 80 78 C68 77, 54 64, 54 44 Z"
+              fill="#fde8dc"
+            />
+
+            {/* Expressive Anime Eyes (with blink) */}
+            <g className="animate-anime-blink">
+              {/* Left Eye */}
+              <ellipse cx="67" cy="54" rx="5.5" ry="6.8" fill="url(#eyeGrad)" />
+              <circle cx="65.5" cy="51.5" r="2" fill="#ffffff" />
+              <circle cx="69" cy="57" r="1" fill="#ffffff" />
+              <path d="M61 48 Q67 45 73 48" stroke="#1e1b4b" strokeWidth="1.8" fill="none" />
+
+              {/* Right Eye */}
+              <ellipse cx="93" cy="54" rx="5.5" ry="6.8" fill="url(#eyeGrad)" />
+              <circle cx="91.5" cy="51.5" r="2" fill="#ffffff" />
+              <circle cx="95" cy="57" r="1" fill="#ffffff" />
+              <path d="M87 48 Q93 45 99 48" stroke="#1e1b4b" strokeWidth="1.8" fill="none" />
+            </g>
+
+            {/* Blush & Smile */}
+            <ellipse cx="59" cy="62" rx="4.5" ry="2" fill="#fda4af" opacity="0.75" />
+            <ellipse cx="101" cy="62" rx="4.5" ry="2" fill="#fda4af" opacity="0.75" />
+            <path
+              d={isPlaying ? 'M75 66 Q80 72 85 66' : 'M76 67 Q80 69 84 67'}
+              stroke="#be123c"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              fill="none"
+            />
+
+            {/* Layered Front Hair & Bangs */}
+            <path
+              d="M50 48 C50 20, 110 20, 110 48 C104 34, 96 34, 90 48 C86 35, 80 34, 75 49 C70 35, 62 36, 56 48 Z"
+              fill="url(#hairGrad)"
+            />
+            {/* Side Locks */}
+            <path d="M52 44 C48 62, 50 76, 56 84 C56 72, 56 58, 56 46 Z" fill="url(#hairGrad)" />
+            <path d="M108 44 C112 62, 110 76, 104 84 C104 72, 104 58, 104 46 Z" fill="url(#hairGrad)" />
+            {/* Ahoge */}
+            <path
+              d="M80 24 Q86 10 95 16 Q86 18 82 25"
+              stroke="#818cf8"
+              strokeWidth="2.5"
+              fill="none"
               strokeLinecap="round"
             />
-            <rect
-              x="16"
-              y="56"
-              width="6"
-              height="22"
-              rx="3"
-              transform="rotate(-25 19 67)"
-              fill="#f472b6"
-            />
-          </g>
-
-          {/* Right Arm + Glowstick */}
-          <g className={isPlaying ? 'animate-arm-right' : ''}>
-            <path
-              d="M92 92 L114 76"
-              stroke="#fde6d8"
-              strokeWidth="8"
-              strokeLinecap="round"
-            />
-            <rect
-              x="118"
-              y="56"
-              width="6"
-              height="22"
-              rx="3"
-              transform="rotate(25 121 67)"
-              fill="#38bdf8"
-            />
-          </g>
-
-          {/* Skirt / Dress */}
-          <path
-            d="M52 88 L88 88 L98 122 L42 122 Z"
-            fill="#4f46e5"
-            stroke="#c7d2fe"
-            strokeWidth="2"
-          />
-          <path d="M56 88 L84 88 L82 96 L58 96 Z" fill="#f472b6" />
-
-          {/* Legs */}
-          <rect x="55" y="120" width="8" height="14" rx="4" fill="#fde6d8" />
-          <rect x="77" y="120" width="8" height="14" rx="4" fill="#fde6d8" />
-
-          {/* Head */}
-          <circle cx="70" cy="56" r="27" fill="#fde6d8" />
-
-          {/* Hair Bangs */}
-          <path
-            d="M42 54 C42 30, 98 30, 98 54 C90 42, 82 40, 74 48 C68 38, 56 42, 42 54 Z"
-            fill="#818cf8"
-          />
-
-          {/* Cat Ears */}
-          <polygon points="44,36 38,16 56,28" fill="#6366f1" />
-          <polygon points="96,36 102,16 84,28" fill="#6366f1" />
-          <polygon points="45,33 41,21 52,28" fill="#f9a8d4" />
-          <polygon points="95,33 99,21 88,28" fill="#f9a8d4" />
-
-          {/* Eyes */}
-          <ellipse cx="58" cy="60" rx="4.5" ry="5.5" fill="#1e1b4b" />
-          <ellipse cx="82" cy="60" rx="4.5" ry="5.5" fill="#1e1b4b" />
-          <circle cx="59.5" cy="58" r="1.8" fill="#ffffff" />
-          <circle cx="83.5" cy="58" r="1.8" fill="#ffffff" />
-
-          {/* Blush */}
-          <ellipse cx="49" cy="67" rx="4.5" ry="2.2" fill="#fda4af" opacity="0.8" />
-          <ellipse cx="91" cy="67" rx="4.5" ry="2.2" fill="#fda4af" opacity="0.8" />
-
-          {/* Smile */}
-          <path
-            d={isPlaying ? 'M64 69 Q70 76 76 69' : 'M65 70 Q70 73 75 70'}
-            stroke="#be123c"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            fill="none"
-          />
-        </svg>
+          </svg>
+        )}
       </button>
     </div>
   )
