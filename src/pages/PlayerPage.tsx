@@ -80,6 +80,7 @@ export function PlayerPage() {
   } | null>(null)
   const [savingSubToDir, setSavingSubToDir] = useState(false)
   const [subModalOpen, setSubModalOpen] = useState(false)
+  const [deletingItem, setDeletingItem] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [onlyFavFilter, setOnlyFavFilter] = useState(false)
   const [studioFilter, setStudioFilter] = useState('')
@@ -378,6 +379,64 @@ export function PlayerPage() {
       queryClient.invalidateQueries({ queryKey: ['play-siblings'] }),
       queryClient.invalidateQueries({ queryKey: ['favorite-items'] }),
     ])
+  }
+
+  const handleDeleteCurrent = async () => {
+    if (!session || !id) return
+    if (
+      !window.confirm(
+        `确认永久删除「${item?.Name || id}」的视频文件并从 Jellyfin 移除此媒体吗？此操作不可恢复！`,
+      )
+    ) {
+      return
+    }
+
+    setDeletingItem(true)
+    try {
+      // Release video file stream before deleting on Windows
+      const video = videoRef.current
+      if (video) {
+        video.pause()
+        video.removeAttribute('src')
+        video.load()
+      }
+
+      const res = await fetch('/api/jellyfin/delete-item', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          serverUrl: session.serverUrl,
+          accessToken: session.accessToken,
+          userId: session.userId,
+          itemId: id,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok || data.error) {
+        showToast(data.error || '删除失败')
+        return
+      }
+
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['play-siblings'] }),
+        queryClient.invalidateQueries({ queryKey: ['library-items'] }),
+        queryClient.invalidateQueries({ queryKey: ['latest-items'] }),
+        queryClient.invalidateQueries({ queryKey: ['browse-items'] }),
+      ])
+
+      const currentIdx = playlistItems.findIndex((p) => p.id === id)
+      const nextTarget =
+        playlistItems[currentIdx + 1] || playlistItems[currentIdx - 1]
+      if (nextTarget && nextTarget.id !== id) {
+        navigate(`/play/${nextTarget.id}${isQueueMode ? '?queue=1' : ''}`, {
+          replace: true,
+        })
+      } else {
+        navigate('/', { replace: true })
+      }
+    } finally {
+      setDeletingItem(false)
+    }
   }
 
   const nextEpisode = useMemo(() => {
@@ -949,6 +1008,22 @@ export function PlayerPage() {
               }`}
             />
             {item?.UserData?.IsFavorite ? '已喜欢' : '喜欢'}
+          </Button>
+
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={deletingItem}
+            onClick={() => void handleDeleteCurrent()}
+            className="gap-1 text-red-400 hover:bg-red-500/15 hover:text-red-300"
+            title="删除视频文件并从 Jellyfin 移除"
+          >
+            {deletingItem ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <Trash2 className="size-3.5" />
+            )}
+            删除
           </Button>
 
           <Button

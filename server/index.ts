@@ -1409,6 +1409,60 @@ app.post('/api/jellyfin/read-subtitle', (req, res) => {
   res.json({ filename: path.basename(target), content })
 })
 
+app.post('/api/jellyfin/delete-item', async (req, res) => {
+  const { serverUrl, accessToken, userId, itemId } = req.body || {}
+  if (!serverUrl || !accessToken || !userId || !itemId) {
+    res.status(400).json({ error: '缺少必要参数' })
+    return
+  }
+
+  const base = String(serverUrl).replace(/\/+$/, '')
+
+  try {
+    let diskPath = ''
+    const itemRes = await fetch(
+      `${base}/Items/${itemId}?userId=${encodeURIComponent(userId)}`,
+      {
+        headers: buildJellyfinHeaders(accessToken),
+        signal: AbortSignal.timeout(10_000),
+      },
+    )
+    if (itemRes.ok) {
+      const itemData = (await itemRes.json()) as { Path?: string }
+      diskPath = itemData.Path || ''
+    }
+
+    const delRes = await fetch(`${base}/Items/${itemId}`, {
+      method: 'DELETE',
+      headers: buildJellyfinHeaders(accessToken),
+      signal: AbortSignal.timeout(10_000),
+    })
+
+    let deletedFile = false
+    if (diskPath && fs.existsSync(diskPath)) {
+      try {
+        fs.unlinkSync(diskPath)
+        deletedFile = true
+      } catch {
+        // file may be locked or already removed by Jellyfin
+      }
+    }
+
+    if (!delRes.ok && !deletedFile) {
+      res
+        .status(delRes.status)
+        .json({ error: `删除失败 (${delRes.status})` })
+      return
+    }
+
+    res.json({ ok: true, deletedFile, diskPath })
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : '删除媒体失败',
+    })
+  }
+})
+
 app.listen(PORT, () => {
   const scraper = getBrowserStatus()
   console.log(`[Fluoresce API] running at http://localhost:${PORT}`)
