@@ -19,6 +19,7 @@ import { StatsPage } from '@/pages/StatsPage'
 import { LibraryHealthPage } from '@/pages/LibraryHealthPage'
 import { RemotePage } from '@/pages/RemotePage'
 import { BtPlayerPage } from '@/pages/BtPlayerPage'
+import { CompanionSettingsPage } from '@/pages/CompanionSettingsPage'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -82,6 +83,7 @@ function AppRoutes() {
         <Route path="stats" element={<StatsPage />} />
         <Route path="health" element={<LibraryHealthPage />} />
         <Route path="remote" element={<RemotePage />} />
+        <Route path="companion" element={<CompanionSettingsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

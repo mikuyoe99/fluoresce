@@ -13,6 +13,7 @@ import {
   Search,
   ShieldCheck,
   Smartphone,
+  Sparkles,
   Tag,
   Wand2,
 } from 'lucide-react'
@@ -39,6 +40,7 @@ const QUICK_ROUTES = [
   { label: '片库数据看板', path: '/stats', icon: BarChart3 },
   { label: '重复片源体检', path: '/health', icon: HardDrive },
   { label: '局域网遥控器', path: '/remote', icon: Smartphone },
+  { label: '看板娘配置', path: '/companion', icon: Sparkles },
   { label: '后台管理', path: '/admin', icon: ShieldCheck },
 ]
 

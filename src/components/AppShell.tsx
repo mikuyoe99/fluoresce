@@ -476,6 +476,21 @@ export function AppShell() {
           <ShieldCheck className="size-4" />
           后台管理
         </NavLink>
+        <NavLink
+          to="/companion"
+          onClick={() => setMobileMenuOpen(false)}
+          className={({ isActive }) =>
+            cn(
+              'flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors',
+              isActive
+                ? 'bg-primary/15 text-primary'
+                : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+            )
+          }
+        >
+          <Sparkles className="size-4" />
+          看板娘配置
+        </NavLink>
 
         <div className="px-2">
           <p className="truncate text-sm font-medium text-foreground">
