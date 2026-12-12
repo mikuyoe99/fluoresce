@@ -63,10 +63,11 @@ export function PlayerPage() {
   const [playbackRate, setPlaybackRate] = useState(1)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
   const [selectedAudioIdx, setSelectedAudioIdx] = useState<number | null>(null)
-  const [selectedSubIdx, setSelectedSubIdx] = useState<number | 'local' | null>(
+  const [selectedSubIdx, setSelectedSubIdx] = useState<number | 'local' | 'off' | null>(
     null,
   )
   const [localSubUrl, setLocalSubUrl] = useState<string | null>(null)
+  const [resolvedSubBlobUrl, setResolvedSubBlobUrl] = useState<string | null>(null)
   const [bookmarks, setBookmarks] = useState<
     Array<{ time: number; label: string }>
   >(() => {
@@ -166,6 +167,23 @@ export function PlayerPage() {
       (mediaSource?.MediaStreams || []).filter((s) => s.Type === 'Subtitle'),
     [mediaSource],
   )
+
+  // Auto-select Chinese / default / first subtitle when item loads
+  useEffect(() => {
+    if (selectedSubIdx !== null || subtitleStreams.length === 0) return
+    const preferred =
+      subtitleStreams.find((s) =>
+        /chi|zho|zh|chs|cht|中文|简体|繁體/i.test(
+          `${s.Language || ''} ${s.DisplayTitle || ''}`,
+        ),
+      ) ||
+      subtitleStreams.find((s) => s.IsDefault) ||
+      subtitleStreams[0]
+
+    if (preferred?.Index !== undefined) {
+      setSelectedSubIdx(preferred.Index)
+    }
+  }, [subtitleStreams, selectedSubIdx])
 
   const { data: seasonEpisodes } = useQuery({
     queryKey: ['play-season-eps', item?.SeriesId, item?.SeasonId, session?.userId],
@@ -407,12 +425,57 @@ export function PlayerPage() {
   }
 
   const activeSubtitleUrl = useMemo(() => {
+    if (selectedSubIdx === 'off' || selectedSubIdx === null) return null
     if (selectedSubIdx === 'local') return localSubUrl
-    if (selectedSubIdx === null || !session || !id) return null
+    if (!session || !id) return null
     const base = resolveApiBaseUrl(session.serverUrl)
     const msId = mediaSource?.Id || id
     return `${base}/Videos/${id}/${msId}/Subtitles/${selectedSubIdx}/0/Stream.vtt?api_key=${encodeURIComponent(session.accessToken)}`
   }, [selectedSubIdx, localSubUrl, session, id, mediaSource?.Id])
+
+  // Fetch remote VTT into same-origin Blob URL so <track> always renders without CORS issues
+  useEffect(() => {
+    if (!activeSubtitleUrl) {
+      setResolvedSubBlobUrl(null)
+      return
+    }
+    if (activeSubtitleUrl.startsWith('blob:')) {
+      setResolvedSubBlobUrl(activeSubtitleUrl)
+      return
+    }
+
+    let cancelled = false
+    let createdBlob: string | null = null
+    void fetch(activeSubtitleUrl)
+      .then((r) => (r.ok ? r.text() : ''))
+      .then((vttText) => {
+        if (cancelled || !vttText) return
+        createdBlob = URL.createObjectURL(
+          new Blob([vttText], { type: 'text/vtt;charset=utf-8' }),
+        )
+        setResolvedSubBlobUrl(createdBlob)
+      })
+      .catch(() => {
+        if (!cancelled) setResolvedSubBlobUrl(null)
+      })
+
+    return () => {
+      cancelled = true
+      if (createdBlob) URL.revokeObjectURL(createdBlob)
+    }
+  }, [activeSubtitleUrl])
+
+  // Ensure textTrack mode is set to 'showing'
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video) return
+    const timer = window.setTimeout(() => {
+      for (let i = 0; i < video.textTracks.length; i++) {
+        video.textTracks[i].mode = resolvedSubBlobUrl ? 'showing' : 'disabled'
+      }
+    }, 150)
+    return () => window.clearTimeout(timer)
+  }, [resolvedSubBlobUrl])
 
   return (
     <div className="flex min-h-screen flex-col bg-black text-white">
@@ -468,16 +531,20 @@ export function PlayerPage() {
           <label className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/5 px-2 py-1 text-xs">
             <Captions className="size-3.5 text-white/70" />
             <select
-              value={selectedSubIdx === null ? '' : String(selectedSubIdx)}
+              value={
+                selectedSubIdx === null || selectedSubIdx === 'off'
+                  ? 'off'
+                  : String(selectedSubIdx)
+              }
               onChange={(e) => {
                 const v = e.target.value
-                if (!v) setSelectedSubIdx(null)
+                if (v === 'off') setSelectedSubIdx('off')
                 else if (v === 'local') setSelectedSubIdx('local')
                 else setSelectedSubIdx(Number(v))
               }}
               className="bg-transparent text-white outline-none"
             >
-              <option value="" className="bg-zinc-900">
+              <option value="off" className="bg-zinc-900">
                 关闭字幕
               </option>
               {subtitleStreams.map((s) => (
@@ -621,7 +688,6 @@ export function PlayerPage() {
           ref={videoRef}
           controls
           playsInline
-          crossOrigin="anonymous"
           onWaiting={() => setBuffering(true)}
           onPlaying={() => {
             setBuffering(false)
@@ -638,11 +704,12 @@ export function PlayerPage() {
           }}
           className="max-h-[calc(100vh-88px)] w-full max-w-7xl outline-none"
         >
-          {activeSubtitleUrl ? (
+          {resolvedSubBlobUrl ? (
             <track
-              key={activeSubtitleUrl}
+              key={resolvedSubBlobUrl}
               kind="subtitles"
-              src={activeSubtitleUrl}
+              label="字幕"
+              src={resolvedSubBlobUrl}
               default
             />
           ) : null}
