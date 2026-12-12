@@ -873,6 +873,7 @@ function buildCleanFilename(originalName: string): string {
     const cleanedTitle =
       rawMovie
         .replace(/\[[^\]]*\]/g, '')
+        .replace(/【[^】]*】/g, '')
         .replace(/https?:\/\/\S+/gi, '')
         .replace(/\b[a-z0-9-]+\.(com|net|org|cc|me|xyz|tv|la|io)\b/gi, '')
         .replace(/[._]+/g, ' ')

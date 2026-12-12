@@ -56,6 +56,20 @@ const DEFAULT_SITES: ResourceSite[] = [
     baseUrl: 'https://subhd.tv/',
     searchTemplate: 'https://subhd.tv/search/{q}',
   },
+  {
+    id: 'mikan',
+    name: 'Mikan 蜜柑计划',
+    description: '新番动漫、字幕组种子与磁力聚合',
+    baseUrl: 'https://mikanani.me/',
+    searchTemplate: 'https://mikanani.me/Home/Search?searchstr={q}',
+  },
+  {
+    id: 'nyaa',
+    name: 'Nyaa 动漫',
+    description: '全球动漫生肉/熟肉种子与磁力检索',
+    baseUrl: 'https://nyaa.si/',
+    searchTemplate: 'https://nyaa.si/?q={q}',
+  },
 ]
 
 const STORAGE_KEY = 'fluoresce_resource_sites'
