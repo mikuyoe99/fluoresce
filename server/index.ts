@@ -270,6 +270,14 @@ app.get('/api/torrents', async (req, res) => {
   }
 })
 
+function buildJellyfinHeaders(accessToken: string, extra?: Record<string, string>) {
+  return {
+    Authorization: `MediaBrowser Token="${accessToken}"`,
+    'X-Emby-Token': accessToken,
+    ...extra,
+  }
+}
+
 app.post('/api/jellyfin/apply-metadata', async (req, res) => {
   const { serverUrl, accessToken, itemId, userId, metadata } = req.body || {}
   if (!serverUrl || !accessToken || !itemId || !userId || !metadata) {
@@ -280,17 +288,17 @@ app.post('/api/jellyfin/apply-metadata', async (req, res) => {
   const base = String(serverUrl).replace(/\/+$/, '')
 
   try {
-    const itemRes = await fetch(`${base}/Users/${userId}/Items/${itemId}`, {
-      headers: {
-        'X-Emby-Token': accessToken,
-      },
+    const itemRes = await fetch(`${base}/Items/${itemId}?userId=${encodeURIComponent(userId)}`, {
+      headers: buildJellyfinHeaders(accessToken),
       signal: AbortSignal.timeout(10_000),
     })
 
     if (!itemRes.ok) {
-      res
-        .status(itemRes.status)
-        .json({ error: `读取 Jellyfin 条目失败 (${itemRes.status})` })
+      const msg =
+        itemRes.status === 401
+          ? 'Jellyfin 登录凭证已失效 (401)，请点击左侧「退出登录」后重新登录'
+          : `读取 Jellyfin 条目失败 (${itemRes.status})`
+      res.status(itemRes.status).json({ error: msg })
       return
     }
 
@@ -321,10 +329,9 @@ app.post('/api/jellyfin/apply-metadata', async (req, res) => {
 
     const saveRes = await fetch(`${base}/Items/${itemId}`, {
       method: 'POST',
-      headers: {
+      headers: buildJellyfinHeaders(accessToken, {
         'Content-Type': 'application/json',
-        'X-Emby-Token': accessToken,
-      },
+      }),
       body: JSON.stringify(updatedItem),
       signal: AbortSignal.timeout(10_000),
     })
@@ -366,8 +373,8 @@ app.post('/api/jellyfin/batch-tags', async (req, res) => {
 
   for (const itemId of itemIds) {
     try {
-      const itemRes = await fetch(`${base}/Users/${userId}/Items/${itemId}`, {
-        headers: { 'X-Emby-Token': accessToken },
+      const itemRes = await fetch(`${base}/Items/${itemId}?userId=${encodeURIComponent(userId)}`, {
+        headers: buildJellyfinHeaders(accessToken),
         signal: AbortSignal.timeout(10_000),
       })
       if (!itemRes.ok) continue
@@ -392,10 +399,9 @@ app.post('/api/jellyfin/batch-tags', async (req, res) => {
 
       const saveRes = await fetch(`${base}/Items/${itemId}`, {
         method: 'POST',
-        headers: {
+        headers: buildJellyfinHeaders(accessToken, {
           'Content-Type': 'application/json',
-          'X-Emby-Token': accessToken,
-        },
+        }),
         body: JSON.stringify({
           ...currentItem,
           Genres: mergedGenres,
