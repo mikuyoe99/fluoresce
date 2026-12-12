@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import Hls from 'hls.js'
 import { getLibraryApi } from '@jellyfin/sdk/lib/utils/api/library-api'
 import { getSessionApi } from '@jellyfin/sdk/lib/utils/api/session-api'
 import { getShowApi } from '@jellyfin/sdk/lib/utils/api/show-api'
+import { getUserDataApi } from '@jellyfin/sdk/lib/utils/api/user-data-api'
 import {
   ArrowLeft,
   Bookmark,
@@ -12,6 +13,7 @@ import {
   Captions,
   ExternalLink,
   Gauge,
+  Heart,
   Loader2,
   Music,
   PanelLeft,
@@ -54,6 +56,7 @@ export function PlayerPage() {
   const isQueueMode = searchParams.get('queue') === '1'
   const navigate = useNavigate()
   const { api, session } = useAuth()
+  const queryClient = useQueryClient()
   const { watchQueue } = usePreferences()
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -78,6 +81,8 @@ export function PlayerPage() {
   const [savingSubToDir, setSavingSubToDir] = useState(false)
   const [subModalOpen, setSubModalOpen] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [onlyFavFilter, setOnlyFavFilter] = useState(false)
+  const [sidebarTagFilter, setSidebarTagFilter] = useState('')
   const [dirSubInfo, setDirSubInfo] = useState<{
     videoDir: string
     files: Array<{ name: string; filePath: string }>
@@ -231,16 +236,26 @@ export function PlayerPage() {
         userId: session!.userId,
         recursive: true,
         includeItemTypes: ['Movie', 'Video'],
-        limit: 50,
-        fields: ['PrimaryImageAspectRatio', 'OriginalTitle', 'Path'],
+        limit: 120,
+        fields: ['PrimaryImageAspectRatio', 'OriginalTitle', 'Path', 'Genres'],
       })
       return res.data.Items || []
     },
   })
 
+  const availableSidebarTags = useMemo(() => {
+    const set = new Set<string>()
+    for (const v of siblingVideos || []) {
+      for (const g of v.Genres || []) {
+        set.add(g)
+      }
+    }
+    return Array.from(set).sort()
+  }, [siblingVideos])
+
   const playlistItems = useMemo(() => {
     if (isQueueMode && watchQueue.length > 0) {
-      return watchQueue.map((q) => ({ id: q.id, name: q.name, code: null as string | null }))
+      return watchQueue.map((q) => ({ id: q.id, name: q.name, code: null as string | null, isFav: false }))
     }
     if (seasonEpisodes && seasonEpisodes.length > 0) {
       return seasonEpisodes
@@ -249,16 +264,52 @@ export function PlayerPage() {
           id: ep.Id!,
           name: `${ep.IndexNumber ? `${ep.IndexNumber}. ` : ''}${ep.Name || ''}`,
           code: null as string | null,
+          isFav: Boolean(ep.UserData?.IsFavorite),
         }))
     }
     return (siblingVideos || [])
-      .filter((v) => v.Id)
+      .filter((v) => {
+        if (!v.Id) return false
+        if (onlyFavFilter && !v.UserData?.IsFavorite) return false
+        if (
+          sidebarTagFilter &&
+          !(v.Genres || []).includes(sidebarTagFilter)
+        ) {
+          return false
+        }
+        return true
+      })
       .map((v) => ({
         id: v.Id!,
         name: v.Name || '未命名',
         code: extractItemCode(v),
+        isFav: Boolean(v.UserData?.IsFavorite),
       }))
-  }, [isQueueMode, watchQueue, seasonEpisodes, siblingVideos])
+  }, [
+    isQueueMode,
+    watchQueue,
+    seasonEpisodes,
+    siblingVideos,
+    onlyFavFilter,
+    sidebarTagFilter,
+  ])
+
+  const toggleCurrentFavorite = async () => {
+    if (!api || !session?.userId || !id || !item) return
+    const ud = getUserDataApi(api)
+    const nextFav = !item.UserData?.IsFavorite
+    if (nextFav) {
+      await ud.markFavoriteItem({ itemId: id, userId: session.userId })
+    } else {
+      await ud.unmarkFavoriteItem({ itemId: id, userId: session.userId })
+    }
+    showToast(nextFav ? '已添加到喜欢 ♥' : '已取消喜欢')
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['play-item', id] }),
+      queryClient.invalidateQueries({ queryKey: ['play-siblings'] }),
+      queryClient.invalidateQueries({ queryKey: ['favorite-items'] }),
+    ])
+  }
 
   const nextEpisode = useMemo(() => {
     if (isQueueMode && watchQueue.length > 0 && id) {
@@ -814,6 +865,25 @@ export function PlayerPage() {
 
           <Button
             size="sm"
+            variant={item?.UserData?.IsFavorite ? 'secondary' : 'ghost'}
+            onClick={() => void toggleCurrentFavorite()}
+            className={`gap-1 ${
+              item?.UserData?.IsFavorite
+                ? 'text-pink-400'
+                : 'text-white/90 hover:bg-white/10'
+            }`}
+            title="喜欢 / 收藏此视频"
+          >
+            <Heart
+              className={`size-3.5 ${
+                item?.UserData?.IsFavorite ? 'fill-pink-400 text-pink-400' : ''
+              }`}
+            />
+            {item?.UserData?.IsFavorite ? '已喜欢' : '喜欢'}
+          </Button>
+
+          <Button
+            size="sm"
             variant={showCompanion ? 'secondary' : 'ghost'}
             onClick={() => {
               const next = !showCompanion
@@ -872,12 +942,51 @@ export function PlayerPage() {
         {/* Left Video Switcher Sidebar */}
         {sidebarOpen ? (
           <aside className="flex w-64 shrink-0 flex-col border-r border-white/10 bg-zinc-950/90 lg:w-72">
-            <div className="border-b border-white/10 px-4 py-2.5 text-xs font-medium text-white/60">
-              {isQueueMode
-                ? `稍后观看队列 (${playlistItems.length})`
-                : seasonEpisodes && seasonEpisodes.length > 0
-                  ? `剧集选集 (${playlistItems.length})`
-                  : `媒体库选片 (${playlistItems.length})`}
+            <div className="space-y-2 border-b border-white/10 px-3 py-2.5">
+              <div className="flex items-center justify-between text-xs font-medium text-white/70">
+                <span>
+                  {isQueueMode
+                    ? `稍后观看队列 (${playlistItems.length})`
+                    : seasonEpisodes && seasonEpisodes.length > 0
+                      ? `剧集选集 (${playlistItems.length})`
+                      : `媒体库选片 (${playlistItems.length})`}
+                </span>
+                {!isQueueMode && !(seasonEpisodes && seasonEpisodes.length > 0) ? (
+                  <button
+                    type="button"
+                    onClick={() => setOnlyFavFilter(!onlyFavFilter)}
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] transition-colors cursor-pointer ${
+                      onlyFavFilter
+                        ? 'bg-pink-500/25 text-pink-300 border border-pink-400/40'
+                        : 'bg-white/10 text-white/70 hover:bg-white/15'
+                    }`}
+                  >
+                    <Heart
+                      className={`size-2.5 ${onlyFavFilter ? 'fill-pink-300' : ''}`}
+                    />
+                    仅喜欢
+                  </button>
+                ) : null}
+              </div>
+
+              {!isQueueMode &&
+              !(seasonEpisodes && seasonEpisodes.length > 0) &&
+              availableSidebarTags.length > 0 ? (
+                <select
+                  value={sidebarTagFilter}
+                  onChange={(e) => setSidebarTagFilter(e.target.value)}
+                  className="w-full rounded-md border border-white/15 bg-black/50 px-2 py-1 text-xs text-white/90 outline-none"
+                >
+                  <option value="" className="bg-zinc-900">
+                    全部标签 ({siblingVideos?.length || 0})
+                  </option>
+                  {availableSidebarTags.map((tag) => (
+                    <option key={tag} value={tag} className="bg-zinc-900">
+                      {tag}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
             </div>
             <div className="flex-1 space-y-1 overflow-y-auto p-2 max-h-[calc(100vh-140px)]">
               {loadingSiblings ? (
@@ -904,6 +1013,9 @@ export function PlayerPage() {
                       }`}
                       title={pl.name}
                     >
+                      {pl.isFav ? (
+                        <Heart className="mr-1 inline size-3 fill-pink-400 text-pink-400" />
+                      ) : null}
                       {pl.code ? (
                         <span className="mr-1.5 rounded bg-white/15 px-1 py-0.5 font-mono text-[10px]">
                           {pl.code}
