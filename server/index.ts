@@ -1439,23 +1439,42 @@ app.post('/api/jellyfin/delete-item', async (req, res) => {
     })
 
     let deletedFile = false
+    let unlinkError = ''
     if (diskPath && fs.existsSync(diskPath)) {
-      try {
-        fs.unlinkSync(diskPath)
-        deletedFile = true
-      } catch {
-        // file may be locked or already removed by Jellyfin
+      for (let attempt = 0; attempt < 4; attempt++) {
+        try {
+          fs.unlinkSync(diskPath)
+          deletedFile = true
+          unlinkError = ''
+          break
+        } catch (err) {
+          unlinkError = err instanceof Error ? err.message : String(err)
+          await new Promise((r) => setTimeout(r, 300))
+        }
       }
+    } else if (diskPath && !fs.existsSync(diskPath)) {
+      deletedFile = true
     }
 
-    if (!delRes.ok && !deletedFile) {
-      res
-        .status(delRes.status)
-        .json({ error: `删除失败 (${delRes.status})` })
+    if (deletedFile && !delRes.ok) {
+      // File removed from disk; trigger library refresh so Jellyfin drops the missing item
+      void fetch(`${base}/Library/Refresh`, {
+        method: 'POST',
+        headers: buildJellyfinHeaders(accessToken),
+      }).catch(() => undefined)
+      res.json({ ok: true, deletedFile, diskPath, refreshed: true })
       return
     }
 
-    res.json({ ok: true, deletedFile, diskPath })
+    if (!delRes.ok && !deletedFile) {
+      const detail = await delRes.text().catch(() => '')
+      res.status(delRes.status).json({
+        error: `删除失败 (Jellyfin ${delRes.status}${detail ? `: ${detail}` : ''}${unlinkError ? `；文件删除失败: ${unlinkError}` : ''})`,
+      })
+      return
+    }
+
+    res.json({ ok: true, deletedFile, diskPath, unlinkError })
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : '删除媒体失败',

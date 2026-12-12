@@ -400,6 +400,7 @@ export function PlayerPage() {
         video.removeAttribute('src')
         video.load()
       }
+      await new Promise((r) => setTimeout(r, 250))
 
       const res = await fetch('/api/jellyfin/delete-item', {
         method: 'POST',
