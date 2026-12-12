@@ -54,22 +54,40 @@ function detectProxyUrl(): string | null {
   return null
 }
 
-const detectedProxy = detectProxyUrl()
-const proxyAgent = detectedProxy ? new ProxyAgent(detectedProxy) : undefined
-if (detectedProxy) {
-  console.log(`[Fluoresce API] using proxy ${detectedProxy} for external scraping`)
+let cachedProxyUrl: string | null = null
+let cachedProxyAgent: ProxyAgent | undefined
+
+function getProxyDispatcher(): ProxyAgent | undefined {
+  const currentUrl = detectProxyUrl()
+  if (currentUrl !== cachedProxyUrl) {
+    cachedProxyUrl = currentUrl
+    cachedProxyAgent = currentUrl ? new ProxyAgent(currentUrl) : undefined
+    if (currentUrl) {
+      console.log(`[Fluoresce API] using proxy ${currentUrl} for external scraping`)
+    }
+  }
+  return cachedProxyAgent
 }
 
-function externalFetch(url: string): Promise<Response> {
+async function externalFetch(url: string): Promise<Response> {
+  const dispatcher = getProxyDispatcher()
   const init: RequestInit & { dispatcher?: ProxyAgent } = {
     headers: DEFAULT_HEADERS,
     redirect: 'follow',
     signal: AbortSignal.timeout(15_000),
   }
-  if (proxyAgent) {
-    init.dispatcher = proxyAgent
+  if (dispatcher) {
+    init.dispatcher = dispatcher
   }
-  return fetch(url, init)
+  try {
+    return await fetch(url, init)
+  } catch (err) {
+    const code = (err as Error & { cause?: { code?: string } })?.cause?.code
+    if (code === 'ECONNRESET') {
+      return await fetch(url, init)
+    }
+    throw err
+  }
 }
 
 function formatFetchError(err: unknown, fallback: string): string {
