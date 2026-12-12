@@ -121,7 +121,7 @@ export function ItemDetailPage() {
       const res = await getLibraryApi(api!).getItems({
         ids: [id!],
         userId: session!.userId,
-        fields: ['Overview', 'Genres', 'People'],
+        fields: ['Overview', 'Genres', 'People', 'OriginalTitle', 'Path'],
       })
       return res.data.Items?.[0]
     },

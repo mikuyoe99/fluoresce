@@ -169,7 +169,7 @@ export function PlayerPage() {
       const res = await getLibraryApi(api!).getItems({
         ids: [id!],
         userId: session!.userId,
-        fields: ['MediaSources'],
+        fields: ['MediaSources', 'OriginalTitle', 'Path'],
       })
       return res.data.Items?.[0]
     },
@@ -232,7 +232,7 @@ export function PlayerPage() {
         recursive: true,
         includeItemTypes: ['Movie', 'Video'],
         limit: 50,
-        fields: ['PrimaryImageAspectRatio', 'Path'],
+        fields: ['PrimaryImageAspectRatio', 'OriginalTitle', 'Path'],
       })
       return res.data.Items || []
     },

@@ -50,7 +50,7 @@ export function LibraryPage() {
             ? [SortOrder.Ascending]
             : [SortOrder.Descending],
         limit: 60,
-        fields: ['PrimaryImageAspectRatio'],
+        fields: ['PrimaryImageAspectRatio', 'OriginalTitle', 'Path'],
       })
       return res.data
     },

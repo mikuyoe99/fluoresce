@@ -23,7 +23,7 @@ export function HomePage() {
       const res = await getLibraryApi(api!).getResumeItems({
         userId: session!.userId,
         limit: 12,
-        fields: ['PrimaryImageAspectRatio', 'Overview'],
+        fields: ['PrimaryImageAspectRatio', 'Overview', 'OriginalTitle', 'Path'],
         mediaTypes: ['Video'],
       })
       return res.data.Items || []
@@ -37,7 +37,7 @@ export function HomePage() {
       const res = await getLibraryApi(api!).getLatestMedia({
         userId: session!.userId,
         limit: 18,
-        fields: ['PrimaryImageAspectRatio', 'Overview'],
+        fields: ['PrimaryImageAspectRatio', 'Overview', 'OriginalTitle', 'Path'],
         includeItemTypes: ['Movie', 'Series'],
       })
       return res.data || []
@@ -65,7 +65,7 @@ export function HomePage() {
         filters: [ItemFilter.IsFavorite],
         includeItemTypes: ['Movie', 'Series', 'Video'],
         limit: 12,
-        fields: ['PrimaryImageAspectRatio'],
+        fields: ['PrimaryImageAspectRatio', 'OriginalTitle', 'Path'],
       })
       return res.data.Items || []
     },

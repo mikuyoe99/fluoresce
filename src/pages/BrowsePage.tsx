@@ -93,7 +93,7 @@ export function BrowsePage() {
             : [ItemSortBy.DateCreated],
         sortOrder: [SortOrder.Descending],
         limit: 1000,
-        fields: ['PrimaryImageAspectRatio', 'Genres', 'Tags', 'Path'],
+        fields: ['PrimaryImageAspectRatio', 'Genres', 'Tags', 'OriginalTitle', 'Path'],
       })
       return res.data.Items || []
     },
