@@ -125,7 +125,7 @@ export function AppShell() {
   const [unlockInput, setUnlockInput] = useState('')
   const [unlockError, setUnlockError] = useState(false)
   const [openMenu, setOpenMenu] = useState<
-    'tags' | 'actors' | 'months' | 'other' | 'resources' | null
+    'tags' | 'actors' | 'months' | 'studios' | 'other' | 'resources' | null
   >('resources')
 
   useEffect(() => {
@@ -526,6 +526,48 @@ export function AppShell() {
                 暂无日期数据
               </span>
             )}
+          </div>
+        ) : null}
+
+        {/* Submenu 2.6: Studios / Makers */}
+        <button
+          type="button"
+          onClick={() => setOpenMenu(openMenu === 'studios' ? null : 'studios')}
+          className="flex items-center justify-between rounded-lg px-2.5 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+        >
+          <span className="flex items-center gap-2.5">
+            <Film className="size-4" />
+            厂牌 / 片商
+          </span>
+          {openMenu === 'studios' ? (
+            <ChevronDown className="size-3.5" />
+          ) : (
+            <ChevronRight className="size-3.5" />
+          )}
+        </button>
+        {openMenu === 'studios' ? (
+          <div className="ml-4 flex flex-col gap-0.5 border-l border-border/60 pl-2.5">
+            {[
+              'S1',
+              'IdeaPocket',
+              'Moodyz',
+              'SOD',
+              'Prestige',
+              'FALENO',
+              'kawaii*',
+              'Madonna',
+              'Premium',
+              'FC2',
+            ].map((st) => (
+              <Link
+                key={st}
+                to={`/browse?studio=${encodeURIComponent(st)}`}
+                onClick={() => setMobileMenuOpen(false)}
+                className="rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                {st}
+              </Link>
+            ))}
           </div>
         ) : null}
 

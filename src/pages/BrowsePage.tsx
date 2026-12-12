@@ -5,11 +5,26 @@ import { getGenreApi } from '@jellyfin/sdk/lib/utils/api/genre-api'
 import { getLibraryApi } from '@jellyfin/sdk/lib/utils/api/library-api'
 import { getPersonApi } from '@jellyfin/sdk/lib/utils/api/person-api'
 import { ItemFilter, ItemSortBy, SortOrder } from '@jellyfin/sdk/lib/generated-client/models'
-import { Calendar, Sparkles, Tag, UserCheck } from 'lucide-react'
+import { Calendar, Film, Sparkles, Tag, UserCheck } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { MediaCard } from '@/components/MediaCard'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+
+const STUDIO_PATTERNS: Record<string, RegExp> = {
+  S1: /\b(SSIS|SONE|SSNI|SNIS)[-_]?\d+/i,
+  IdeaPocket: /\b(IPZZ|IPX|IPZ)[-_]?\d+/i,
+  Moodyz: /\b(MIDV|MIDE|MIAA|MIAE|MIRD|MIMK)[-_]?\d+/i,
+  SOD: /\b(STARS|SDAB|SDNM|SDDE)[-_]?\d+/i,
+  Prestige: /\b(ABP|ABW|ABF)[-_]?\d+/i,
+  FALENO: /\b(FSDSS|FNS)[-_]?\d+/i,
+  'kawaii*': /\b(CAWD|KAWD)[-_]?\d+/i,
+  Premium: /\b(PRED|PGD)[-_]?\d+/i,
+  Madonna: /\b(JUL|JUQ|JUY)[-_]?\d+/i,
+  FC2: /FC2[-_\s]?PPV/i,
+}
+
+const STUDIO_LIST = Object.keys(STUDIO_PATTERNS)
 
 export function BrowsePage() {
   const [params] = useSearchParams()
@@ -19,6 +34,7 @@ export function BrowsePage() {
   const activePerson = params.get('person') || ''
   const activeTag = params.get('tag') || ''
   const activeMonth = params.get('month') || ''
+  const activeStudio = params.get('studio') || ''
   const activeFilter = params.get('filter') || ''
   const libraryId = params.get('libraryId') || undefined
 
@@ -77,7 +93,7 @@ export function BrowsePage() {
             : [ItemSortBy.DateCreated],
         sortOrder: [SortOrder.Descending],
         limit: 200,
-        fields: ['PrimaryImageAspectRatio'],
+        fields: ['PrimaryImageAspectRatio', 'Genres', 'Path'],
       })
       return res.data.Items || []
     },
@@ -97,16 +113,31 @@ export function BrowsePage() {
   }, [rawItems])
 
   const items = useMemo(() => {
-    const list = rawItems || []
-    if (!activeMonth) return list.slice(0, 60)
-    return list.filter((it) => {
-      const d = it.PremiereDate || it.DateCreated || ''
-      return d.startsWith(activeMonth)
-    })
-  }, [rawItems, activeMonth])
+    let list = rawItems || []
+    if (activeMonth) {
+      list = list.filter((it) => {
+        const d = it.PremiereDate || it.DateCreated || ''
+        return d.startsWith(activeMonth)
+      })
+    }
+    if (activeStudio) {
+      const pattern = STUDIO_PATTERNS[activeStudio]
+      list = list.filter((it) => {
+        const inGenres = (it.Genres || []).some(
+          (g) => g.toLowerCase() === activeStudio.toLowerCase(),
+        )
+        if (inGenres) return true
+        const text = `${it.OriginalTitle || ''} ${it.Name || ''} ${it.Path || ''}`
+        return pattern ? pattern.test(text) : false
+      })
+    }
+    return list.slice(0, 60)
+  }, [rawItems, activeMonth, activeStudio])
 
-  const pageTitle = activeMonth
-    ? `按月筛选：${activeMonth}`
+  const pageTitle = activeStudio
+    ? `厂牌 / 片商：${activeStudio}`
+    : activeMonth
+      ? `按月筛选：${activeMonth}`
     : activePerson
       ? `女优 / 演员：${activePerson}`
       : activeGenre
@@ -143,6 +174,7 @@ export function BrowsePage() {
                 !activePerson &&
                 !activeTag &&
                 !activeMonth &&
+                !activeStudio &&
                 !activeFilter
                   ? 'default'
                   : 'outline'
@@ -191,6 +223,24 @@ export function BrowsePage() {
             ))}
           </div>
         ) : null}
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground mr-1">
+            <Film className="size-3.5" />
+            厂牌 / 片商：
+          </span>
+          {STUDIO_LIST.map((st) => (
+            <Link key={st} to={`/browse?studio=${encodeURIComponent(st)}`}>
+              <Button
+                size="sm"
+                variant={activeStudio === st ? 'default' : 'secondary'}
+                className="h-7 px-2.5 text-xs"
+              >
+                {st}
+              </Button>
+            </Link>
+          ))}
+        </div>
 
         {availableMonths.length > 0 ? (
           <div className="flex flex-wrap items-center gap-1.5">
