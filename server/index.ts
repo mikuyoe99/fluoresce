@@ -1279,6 +1279,62 @@ app.get('/api/bt/stream/:infoHash', (req, res) => {
   }
 })
 
+app.post('/api/jellyfin/attach-subtitle', async (req, res) => {
+  const { serverUrl, accessToken, userId, itemId, filename, content } =
+    req.body || {}
+  if (!serverUrl || !accessToken || !userId || !itemId || !content) {
+    res.status(400).json({ error: '缺少必要参数' })
+    return
+  }
+
+  const base = String(serverUrl).replace(/\/+$/, '')
+
+  try {
+    const itemRes = await fetch(
+      `${base}/Items/${itemId}?userId=${encodeURIComponent(userId)}`,
+      {
+        headers: buildJellyfinHeaders(accessToken),
+        signal: AbortSignal.timeout(10_000),
+      },
+    )
+    if (!itemRes.ok) {
+      res
+        .status(itemRes.status)
+        .json({ error: `读取 Jellyfin 条目失败 (${itemRes.status})` })
+      return
+    }
+
+    const itemData = (await itemRes.json()) as { Path?: string }
+    if (!itemData.Path) {
+      res.status(400).json({ error: 'Jellyfin 未返回该视频的磁盘路径' })
+      return
+    }
+
+    const videoDir = path.dirname(itemData.Path)
+    const videoBase = path.basename(
+      itemData.Path,
+      path.extname(itemData.Path),
+    )
+    const subExt = path.extname(String(filename || 'sub.srt')).toLowerCase() || '.srt'
+    const destPath = path.join(videoDir, `${videoBase}.zh${subExt}`)
+
+    fs.mkdirSync(videoDir, { recursive: true })
+    fs.writeFileSync(destPath, String(content), 'utf8')
+
+    // Trigger Jellyfin item refresh so the new subtitle is indexed immediately
+    void fetch(`${base}/Items/${itemId}/Refresh?Recursive=false`, {
+      method: 'POST',
+      headers: buildJellyfinHeaders(accessToken),
+    }).catch(() => undefined)
+
+    res.json({ ok: true, savedPath: destPath })
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : '保存字幕到视频目录失败',
+    })
+  }
+})
+
 app.listen(PORT, () => {
   const scraper = getBrowserStatus()
   console.log(`[Fluoresce API] running at http://localhost:${PORT}`)

@@ -69,6 +69,11 @@ export function PlayerPage() {
     null,
   )
   const [localSubUrl, setLocalSubUrl] = useState<string | null>(null)
+  const [localSubData, setLocalSubData] = useState<{
+    filename: string
+    content: string
+  } | null>(null)
+  const [savingSubToDir, setSavingSubToDir] = useState(false)
   const [resolvedSubBlobUrl, setResolvedSubBlobUrl] = useState<string | null>(null)
   const [dismissSubNotice, setDismissSubNotice] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
@@ -425,8 +430,36 @@ export function PlayerPage() {
       ? URL.createObjectURL(new Blob([text], { type: 'text/vtt' }))
       : srtToVttBlobUrl(text)
     setLocalSubUrl(url)
+    setLocalSubData({ filename: file.name, content: text })
     setSelectedSubIdx('local')
     showToast(`已加载字幕：${file.name}`)
+  }
+
+  const handleSaveSubToVideoDir = async () => {
+    if (!session || !id || !localSubData) return
+    setSavingSubToDir(true)
+    try {
+      const res = await fetch('/api/jellyfin/attach-subtitle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          serverUrl: session.serverUrl,
+          accessToken: session.accessToken,
+          userId: session.userId,
+          itemId: id,
+          filename: localSubData.filename,
+          content: localSubData.content,
+        }),
+      })
+      const data = await res.json()
+      if (res.ok && data.ok) {
+        showToast(`已永久保存到视频目录：${data.savedPath}`)
+      } else {
+        showToast(data.error || '保存字幕失败')
+      }
+    } finally {
+      setSavingSubToDir(false)
+    }
   }
 
   const activeSubtitleUrl = useMemo(() => {
@@ -616,7 +649,7 @@ export function PlayerPage() {
           <input
             ref={fileInputRef}
             type="file"
-            accept=".srt,.vtt"
+            accept=".srt,.vtt,.ass"
             className="hidden"
             onChange={(e) => void handleLocalSubtitle(e)}
           />
@@ -625,11 +658,27 @@ export function PlayerPage() {
             variant="ghost"
             onClick={() => fileInputRef.current?.click()}
             className="gap-1 text-white/90 hover:bg-white/10"
-            title="加载本地 .srt / .vtt 字幕"
+            title="加载本地 .srt / .vtt / .ass 字幕"
           >
             <Upload className="size-3.5" />
             外挂字幕
           </Button>
+
+          {localSubData ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={savingSubToDir}
+              onClick={() => void handleSaveSubToVideoDir()}
+              title="自动重命名为与视频同名并保存到视频所在目录"
+              className="gap-1 text-xs"
+            >
+              {savingSubToDir ? (
+                <Loader2 className="size-3 animate-spin" />
+              ) : null}
+              存到视频目录
+            </Button>
+          ) : null}
 
           <Button
             size="sm"
