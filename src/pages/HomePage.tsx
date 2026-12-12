@@ -2,8 +2,10 @@ import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { getLibraryApi } from '@jellyfin/sdk/lib/utils/api/library-api'
 import { getUserViewApi } from '@jellyfin/sdk/lib/utils/api/user-view-api'
+import { ItemFilter } from '@jellyfin/sdk/lib/generated-client/models'
 import { ChevronRight, Info, Play } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
+import { usePreferences } from '@/contexts/PreferencesContext'
 import { formatRuntimeTicks, getImageUrl } from '@/lib/jellyfin'
 import { MediaCard } from '@/components/MediaCard'
 import { Badge } from '@/components/ui/badge'
@@ -12,6 +14,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 
 export function HomePage() {
   const { api, session } = useAuth()
+  const { privacyBlur } = usePreferences()
 
   const { data: resumeItems, isLoading: loadingResume } = useQuery({
     queryKey: ['resume-items', session?.userId],
@@ -52,6 +55,22 @@ export function HomePage() {
     },
   })
 
+  const { data: favoriteItems } = useQuery({
+    queryKey: ['favorite-items', session?.userId],
+    enabled: Boolean(api && session?.userId),
+    queryFn: async () => {
+      const res = await getLibraryApi(api!).getItems({
+        userId: session!.userId,
+        recursive: true,
+        filters: [ItemFilter.IsFavorite],
+        includeItemTypes: ['Movie', 'Series', 'Video'],
+        limit: 12,
+        fields: ['PrimaryImageAspectRatio'],
+      })
+      return res.data.Items || []
+    },
+  })
+
   const heroItem = latestItems?.[0]
   const heroBackdrop =
     heroItem && session
@@ -71,7 +90,9 @@ export function HomePage() {
             <img
               src={heroBackdrop}
               alt={heroItem.Name || 'Featured'}
-              className="h-[340px] w-full object-cover opacity-55 lg:h-[400px]"
+              className={`h-[340px] w-full object-cover opacity-55 lg:h-[400px] ${
+                privacyBlur ? 'blur-2xl scale-105' : ''
+              }`}
             />
           ) : (
             <div className="h-[340px] w-full bg-gradient-to-br from-primary/20 to-background lg:h-[400px]" />
@@ -143,6 +164,18 @@ export function HomePage() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
             {resumeItems.map((item) => (
               <MediaCard key={item.Id} item={item} variant="landscape" />
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {/* My Favorites */}
+      {favoriteItems && favoriteItems.length > 0 ? (
+        <section className="space-y-4">
+          <h2 className="text-lg font-semibold tracking-tight">我的收藏</h2>
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+            {favoriteItems.map((item) => (
+              <MediaCard key={item.Id} item={item} />
             ))}
           </div>
         </section>

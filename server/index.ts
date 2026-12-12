@@ -1,0 +1,1054 @@
+import { execFile, execSync } from 'child_process'
+import fs from 'fs'
+import path from 'path'
+import { promisify } from 'util'
+import express from 'express'
+import cors from 'cors'
+import * as cheerio from 'cheerio'
+import { ProxyAgent } from 'undici'
+import WebTorrent from 'webtorrent'
+
+const execFileAsync = promisify(execFile)
+
+const app = express()
+const PORT = Number(process.env.API_PORT || 3001)
+
+app.use(cors())
+app.use(express.json({ limit: '2mb' }))
+
+const DEFAULT_HEADERS = {
+  'User-Agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  Accept:
+    'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+  'Accept-Language': 'zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7',
+}
+
+function detectProxyUrl(): string | null {
+  const envProxy =
+    process.env.SCRAPER_PROXY ||
+    process.env.HTTPS_PROXY ||
+    process.env.HTTP_PROXY
+  if (envProxy) return envProxy
+
+  if (process.platform === 'win32') {
+    try {
+      const out = execSync(
+        'reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings" /v ProxyEnable',
+        { encoding: 'utf8' },
+      )
+      if (!/0x1/i.test(out)) return null
+      const srvOut = execSync(
+        'reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings" /v ProxyServer',
+        { encoding: 'utf8' },
+      )
+      const match = srvOut.match(/ProxyServer\s+REG_SZ\s+(\S+)/i)
+      if (match?.[1]) {
+        const raw = match[1].trim()
+        return raw.startsWith('http') ? raw : `http://${raw}`
+      }
+    } catch {
+      return null
+    }
+  }
+  return null
+}
+
+const detectedProxy = detectProxyUrl()
+const proxyAgent = detectedProxy ? new ProxyAgent(detectedProxy) : undefined
+if (detectedProxy) {
+  console.log(`[Fluoresce API] using proxy ${detectedProxy} for external scraping`)
+}
+
+function externalFetch(url: string): Promise<Response> {
+  const init: RequestInit & { dispatcher?: ProxyAgent } = {
+    headers: DEFAULT_HEADERS,
+    redirect: 'follow',
+    signal: AbortSignal.timeout(15_000),
+  }
+  if (proxyAgent) {
+    init.dispatcher = proxyAgent
+  }
+  return fetch(url, init)
+}
+
+function formatFetchError(err: unknown, fallback: string): string {
+  if (!(err instanceof Error)) return fallback
+  const cause = (err as Error & { cause?: { code?: string; message?: string } })
+    .cause
+  const detail = cause?.code || cause?.message || err.message
+  return `${fallback}（${detail}）`
+}
+
+function isAntiBotChallenge(status: number, html: string): boolean {
+  if (status === 403 || status === 503 || status === 429) return true
+  const lower = html.toLowerCase()
+  return (
+    lower.includes('cf-browser-verification') ||
+    lower.includes('challenge-platform') ||
+    lower.includes('<title>just a moment...</title>') ||
+    lower.includes('verify you are human')
+  )
+}
+
+function buildMissAvUrl(rawQuery: string): string {
+  const trimmed = rawQuery.trim()
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed
+  }
+  return `https://missav.ai/search/${encodeURIComponent(trimmed)}`
+}
+
+function buildTorrentKittyUrl(rawQuery: string): string {
+  const trimmed = rawQuery.trim()
+  return `https://tw.torrentkitty.one/search/${encodeURIComponent(trimmed)}/`
+}
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, timestamp: new Date().toISOString() })
+})
+
+app.post('/api/scrape', async (req, res) => {
+  const query = String(req.body?.query || '').trim()
+  if (!query) {
+    res.status(400).json({ error: '请提供番号、关键词或 MissAV 链接' })
+    return
+  }
+
+  const targetUrl = buildMissAvUrl(query)
+
+  try {
+    const response = await externalFetch(targetUrl)
+
+    const html = await response.text()
+    if (isAntiBotChallenge(response.status, html)) {
+      res.json({
+        blocked: true,
+        openUrl: targetUrl,
+        status: response.status,
+        message:
+          'MissAV 返回了人机验证/防护页面，无法由服务端自动抓取，请点击「打开网页」手动查看或完成验证。',
+      })
+      return
+    }
+
+    if (!response.ok) {
+      res.json({
+        blocked: false,
+        openUrl: targetUrl,
+        error: `请求返回状态码 ${response.status}，请尝试直接打开网页确认链接。`,
+      })
+      return
+    }
+
+    const $ = cheerio.load(html)
+    const ogTitle =
+      $('meta[property="og:title"]').attr('content')?.trim() ||
+      $('h1').first().text().trim() ||
+      $('title').text().trim()
+    const ogDesc =
+      $('meta[property="og:description"]').attr('content')?.trim() || ''
+    const ogImage =
+      $('meta[property="og:image"]').attr('content')?.trim() || ''
+
+    const genres: string[] = []
+    $('a[href*="/genres/"], a[href*="/tags/"]').each((_i, el) => {
+      const text = $(el).text().trim()
+      if (text && !genres.includes(text)) genres.push(text)
+    })
+
+    const actors: string[] = []
+    $('a[href*="/actresses/"]').each((_i, el) => {
+      const text = $(el).text().trim()
+      if (text && !actors.includes(text)) actors.push(text)
+    })
+
+    const releaseDate =
+      $('time').first().attr('datetime')?.trim() ||
+      $('time').first().text().trim() ||
+      ''
+
+    const codeMatch = query.match(/[A-Za-z]{2,6}-\d{2,6}/i)
+    const code = codeMatch ? codeMatch[0].toUpperCase() : query.toUpperCase()
+
+    res.json({
+      blocked: false,
+      openUrl: targetUrl,
+      metadata: {
+        code,
+        title: ogTitle,
+        overview: ogDesc,
+        coverUrl: ogImage,
+        releaseDate,
+        actors: actors.slice(0, 12),
+        genres: genres.slice(0, 12),
+      },
+    })
+  } catch (err) {
+    res.json({
+      blocked: false,
+      openUrl: targetUrl,
+      error: formatFetchError(err, '无法连接到 MissAV，请检查网络或代理设置'),
+    })
+  }
+})
+
+app.get('/api/torrents', async (req, res) => {
+  const query = String(req.query.q || '').trim()
+  if (!query) {
+    res.status(400).json({ error: '请提供搜索关键词' })
+    return
+  }
+
+  const targetUrl = buildTorrentKittyUrl(query)
+
+  try {
+    const response = await externalFetch(targetUrl)
+
+    const html = await response.text()
+    if (isAntiBotChallenge(response.status, html)) {
+      res.json({
+        blocked: true,
+        openUrl: targetUrl,
+        items: [],
+        message:
+          'TorrentKitty 返回了人机验证/防护页面，请点击「在 TorrentKitty 打开」直接搜索下载。',
+      })
+      return
+    }
+
+    const $ = cheerio.load(html)
+    const items: Array<{
+      name: string
+      size: string
+      date: string
+      magnet: string
+    }> = []
+
+    $('#archiveResult tr').each((_i, row) => {
+      const name = $(row).find('td.name').text().trim()
+      const size = $(row).find('td.size').text().trim()
+      const date = $(row).find('td.date').text().trim()
+      const magnet =
+        $(row).find('a[href^="magnet:"]').attr('href')?.trim() || ''
+
+      if (name && magnet) {
+        items.push({ name, size, date, magnet })
+      }
+    })
+
+    res.json({
+      blocked: false,
+      openUrl: targetUrl,
+      items: items.slice(0, 30),
+    })
+  } catch (err) {
+    res.json({
+      blocked: false,
+      openUrl: targetUrl,
+      items: [],
+      error: formatFetchError(err, '无法连接到 TorrentKitty，请检查网络或代理设置'),
+    })
+  }
+})
+
+app.post('/api/jellyfin/apply-metadata', async (req, res) => {
+  const { serverUrl, accessToken, itemId, userId, metadata } = req.body || {}
+  if (!serverUrl || !accessToken || !itemId || !userId || !metadata) {
+    res.status(400).json({ error: '缺少必要参数' })
+    return
+  }
+
+  const base = String(serverUrl).replace(/\/+$/, '')
+
+  try {
+    const itemRes = await fetch(`${base}/Users/${userId}/Items/${itemId}`, {
+      headers: {
+        'X-Emby-Token': accessToken,
+      },
+      signal: AbortSignal.timeout(10_000),
+    })
+
+    if (!itemRes.ok) {
+      res
+        .status(itemRes.status)
+        .json({ error: `读取 Jellyfin 条目失败 (${itemRes.status})` })
+      return
+    }
+
+    const currentItem = (await itemRes.json()) as Record<string, unknown>
+
+    const updatedItem = {
+      ...currentItem,
+      Name: metadata.title || currentItem.Name,
+      OriginalTitle: metadata.code || currentItem.OriginalTitle,
+      Overview:
+        metadata.overview !== undefined
+          ? metadata.overview
+          : currentItem.Overview,
+      Genres: Array.isArray(metadata.genres)
+        ? metadata.genres
+        : currentItem.Genres,
+      Tags: Array.isArray(metadata.tags) ? metadata.tags : currentItem.Tags,
+      PremiereDate: metadata.releaseDate
+        ? new Date(metadata.releaseDate).toISOString()
+        : currentItem.PremiereDate,
+      People: Array.isArray(metadata.actors)
+        ? metadata.actors.map((name: string) => ({
+            Name: name,
+            Type: 'Actor',
+          }))
+        : currentItem.People,
+    }
+
+    const saveRes = await fetch(`${base}/Items/${itemId}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Emby-Token': accessToken,
+      },
+      body: JSON.stringify(updatedItem),
+      signal: AbortSignal.timeout(10_000),
+    })
+
+    if (!saveRes.ok) {
+      const detail = await saveRes.text()
+      res
+        .status(saveRes.status)
+        .json({ error: `写入 Jellyfin 失败 (${saveRes.status}): ${detail}` })
+      return
+    }
+
+    res.json({ ok: true })
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : '写入 Jellyfin 元数据时出错',
+    })
+  }
+})
+
+app.post('/api/jellyfin/batch-tags', async (req, res) => {
+  const { serverUrl, accessToken, userId, itemIds, addActors, addGenres } =
+    req.body || {}
+  if (
+    !serverUrl ||
+    !accessToken ||
+    !userId ||
+    !Array.isArray(itemIds) ||
+    itemIds.length === 0
+  ) {
+    res.status(400).json({ error: '缺少必要参数' })
+    return
+  }
+
+  const base = String(serverUrl).replace(/\/+$/, '')
+  const newActors: string[] = Array.isArray(addActors) ? addActors : []
+  const newGenres: string[] = Array.isArray(addGenres) ? addGenres : []
+  let updated = 0
+
+  for (const itemId of itemIds) {
+    try {
+      const itemRes = await fetch(`${base}/Users/${userId}/Items/${itemId}`, {
+        headers: { 'X-Emby-Token': accessToken },
+        signal: AbortSignal.timeout(10_000),
+      })
+      if (!itemRes.ok) continue
+      const currentItem = (await itemRes.json()) as {
+        Genres?: string[]
+        People?: Array<{ Name?: string; Type?: string }>
+      }
+
+      const mergedGenres = Array.from(
+        new Set([...(currentItem.Genres || []), ...newGenres]),
+      )
+      const existingPeople = currentItem.People || []
+      const existingActorNames = new Set(
+        existingPeople.map((p) => p.Name).filter(Boolean),
+      )
+      const mergedPeople = [
+        ...existingPeople,
+        ...newActors
+          .filter((n) => !existingActorNames.has(n))
+          .map((Name) => ({ Name, Type: 'Actor' })),
+      ]
+
+      const saveRes = await fetch(`${base}/Items/${itemId}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Emby-Token': accessToken,
+        },
+        body: JSON.stringify({
+          ...currentItem,
+          Genres: mergedGenres,
+          People: mergedPeople,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      })
+      if (saveRes.ok) updated += 1
+    } catch {
+      // continue remaining items
+    }
+  }
+
+  res.json({ ok: true, updated })
+})
+
+app.post('/api/jellyfin/extract-cover', async (req, res) => {
+  const { serverUrl, accessToken, itemId } = req.body || {}
+  if (!serverUrl || !accessToken || !itemId) {
+    res.status(400).json({ error: '缺少必要参数' })
+    return
+  }
+
+  const base = String(serverUrl).replace(/\/+$/, '')
+  const streamUrl = `${base}/Videos/${itemId}/stream?Static=true&api_key=${encodeURIComponent(accessToken)}`
+
+  try {
+    const { stdout } = await execFileAsync(
+      'ffmpeg',
+      [
+        '-ss',
+        '00:00:30',
+        '-i',
+        streamUrl,
+        '-vframes',
+        '1',
+        '-q:v',
+        '3',
+        '-f',
+        'image2pipe',
+        '-vcodec',
+        'mjpeg',
+        'pipe:1',
+      ],
+      { encoding: 'buffer', maxBuffer: 10 * 1024 * 1024, timeout: 25_000 },
+    )
+
+    if (!stdout || stdout.length === 0) {
+      res.status(500).json({ error: 'ffmpeg 未能截取到画面' })
+      return
+    }
+
+    const base64Img = stdout.toString('base64')
+    const uploadRes = await fetch(`${base}/Items/${itemId}/Images/Primary`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'image/jpeg',
+        'X-Emby-Token': accessToken,
+      },
+      body: base64Img,
+      signal: AbortSignal.timeout(15_000),
+    })
+
+    if (!uploadRes.ok) {
+      res
+        .status(uploadRes.status)
+        .json({ error: `上传封面到 Jellyfin 失败 (${uploadRes.status})` })
+      return
+    }
+
+    res.json({ ok: true })
+  } catch (err) {
+    const msg =
+      err instanceof Error && err.message.includes('ENOENT')
+        ? '未检测到 ffmpeg，请先安装 ffmpeg 并加入系统 PATH'
+        : err instanceof Error
+          ? err.message
+          : '截帧失败'
+    res.status(500).json({ error: msg })
+  }
+})
+
+async function qbLogin(
+  baseUrl: string,
+  username?: string,
+  password?: string,
+): Promise<string | null> {
+  if (!username) return null
+  const form = new URLSearchParams({
+    username,
+    password: password || '',
+  })
+  const loginRes = await fetch(`${baseUrl}/api/v2/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: form.toString(),
+    signal: AbortSignal.timeout(8_000),
+  })
+  return loginRes.headers.get('set-cookie')
+}
+
+app.post('/api/downloader/test', async (req, res) => {
+  const { type, url, username, password, secret } = req.body || {}
+  const baseUrl = String(url || '').replace(/\/+$/, '')
+  if (!baseUrl) {
+    res.status(400).json({ error: '请填写下载器地址' })
+    return
+  }
+
+  try {
+    if (type === 'aria2') {
+      const rpcRes = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 'fluoresce',
+          method: 'aria2.getVersion',
+          params: secret ? [`token:${secret}`] : [],
+        }),
+        signal: AbortSignal.timeout(8_000),
+      })
+      const data = (await rpcRes.json()) as {
+        result?: { version?: string }
+        error?: { message?: string }
+      }
+      if (data.error) {
+        res.status(400).json({ error: data.error.message || 'Aria2 连接失败' })
+        return
+      }
+      res.json({ ok: true, version: `Aria2 ${data.result?.version || ''}` })
+      return
+    }
+
+    const cookie = await qbLogin(baseUrl, username, password)
+    const verRes = await fetch(`${baseUrl}/api/v2/app/version`, {
+      headers: cookie ? { Cookie: cookie } : undefined,
+      signal: AbortSignal.timeout(8_000),
+    })
+    if (!verRes.ok) {
+      res.status(verRes.status).json({ error: `连接失败 (${verRes.status})` })
+      return
+    }
+    const ver = await verRes.text()
+    res.json({ ok: true, version: `qBittorrent ${ver}` })
+  } catch (err) {
+    res.status(500).json({
+      error: formatFetchError(err, '无法连接到下载器'),
+    })
+  }
+})
+
+app.post('/api/downloader/add', async (req, res) => {
+  const { config, magnet } = req.body || {}
+  const baseUrl = String(config?.url || '').replace(/\/+$/, '')
+  if (!baseUrl || !magnet) {
+    res.status(400).json({ error: '缺少下载器配置或磁力链接' })
+    return
+  }
+
+  try {
+    if (config.type === 'aria2') {
+      const params: unknown[] = config.secret
+        ? [`token:${config.secret}`, [magnet]]
+        : [[magnet]]
+      const rpcRes = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 'fluoresce',
+          method: 'aria2.addUri',
+          params,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      })
+      const data = (await rpcRes.json()) as { error?: { message?: string } }
+      if (data.error) {
+        res.status(400).json({ error: data.error.message || 'Aria2 添加失败' })
+        return
+      }
+      res.json({ ok: true })
+      return
+    }
+
+    const cookie = await qbLogin(baseUrl, config.username, config.password)
+    const form = new URLSearchParams({ urls: magnet })
+    const addRes = await fetch(`${baseUrl}/api/v2/torrents/add`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        ...(cookie ? { Cookie: cookie } : {}),
+      },
+      body: form.toString(),
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!addRes.ok) {
+      res.status(addRes.status).json({ error: `推送失败 (${addRes.status})` })
+      return
+    }
+    res.json({ ok: true })
+  } catch (err) {
+    res.status(500).json({ error: formatFetchError(err, '推送到下载器失败') })
+  }
+})
+
+app.post('/api/downloader/list', async (req, res) => {
+  const { type, url, username, password, secret } = req.body || {}
+  const baseUrl = String(url || '').replace(/\/+$/, '')
+  if (!baseUrl) {
+    res.json({ items: [] })
+    return
+  }
+
+  try {
+    if (type === 'aria2') {
+      const rpcRes = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 'fluoresce',
+          method: 'aria2.tellActive',
+          params: secret ? [`token:${secret}`] : [],
+        }),
+        signal: AbortSignal.timeout(8_000),
+      })
+      const data = (await rpcRes.json()) as {
+        result?: Array<{
+          gid: string
+          totalLength: string
+          completedLength: string
+          downloadSpeed: string
+          status: string
+          bittorrent?: { info?: { name?: string } }
+        }>
+      }
+      const items = (data.result || []).map((t) => {
+        const total = Number(t.totalLength) || 1
+        const done = Number(t.completedLength) || 0
+        return {
+          id: t.gid,
+          name: t.bittorrent?.info?.name || t.gid,
+          progress: Math.round((done / total) * 100),
+          speed: Number(t.downloadSpeed) || 0,
+          state: t.status,
+        }
+      })
+      res.json({ items })
+      return
+    }
+
+    const cookie = await qbLogin(baseUrl, username, password)
+    const listRes = await fetch(`${baseUrl}/api/v2/torrents/info?limit=20`, {
+      headers: cookie ? { Cookie: cookie } : undefined,
+      signal: AbortSignal.timeout(8_000),
+    })
+    if (!listRes.ok) {
+      res.json({ items: [], error: `状态码 ${listRes.status}` })
+      return
+    }
+    const raw = (await listRes.json()) as Array<{
+      hash: string
+      name: string
+      progress: number
+      dlspeed: number
+      state: string
+    }>
+    const items = raw.map((t) => ({
+      id: t.hash,
+      name: t.name,
+      progress: Math.round((t.progress || 0) * 100),
+      speed: t.dlspeed || 0,
+      state: t.state,
+    }))
+    res.json({ items })
+  } catch (err) {
+    res.json({
+      items: [],
+      error: formatFetchError(err, '无法获取下载列表'),
+    })
+  }
+})
+
+const DEFAULT_DOWNLOAD_DIR = path.resolve(process.cwd(), 'downloads')
+const BT_STATE_FILE = path.resolve(process.cwd(), 'server', 'bt-tasks.json')
+const btClient = new WebTorrent()
+
+interface PersistedBtTask {
+  magnet: string
+  infoHash?: string
+  downloadPath: string
+  jellyfinUrl?: string
+  jellyfinToken?: string
+  paused?: boolean
+}
+
+function loadPersistedBtTasks(): PersistedBtTask[] {
+  try {
+    if (!fs.existsSync(BT_STATE_FILE)) return []
+    const raw = fs.readFileSync(BT_STATE_FILE, 'utf8')
+    return JSON.parse(raw) as PersistedBtTask[]
+  } catch {
+    return []
+  }
+}
+
+function savePersistedBtTasks(tasks: PersistedBtTask[]) {
+  fs.mkdirSync(path.dirname(BT_STATE_FILE), { recursive: true })
+  fs.writeFileSync(BT_STATE_FILE, JSON.stringify(tasks, null, 2), 'utf8')
+}
+
+function attachTorrentListeners(
+  torrent: WebTorrent.Torrent,
+  task: PersistedBtTask,
+) {
+  // Update infoHash in persisted store once parsed
+  const tasks = loadPersistedBtTasks()
+  const idx = tasks.findIndex((t) => t.magnet === task.magnet)
+  if (idx !== -1 && torrent.infoHash && tasks[idx].infoHash !== torrent.infoHash) {
+    tasks[idx].infoHash = torrent.infoHash
+    savePersistedBtTasks(tasks)
+  }
+
+  torrent.on('done', () => {
+    console.log(`[Fluoresce BT] download completed: ${torrent.name}`)
+    if (task.jellyfinUrl && task.jellyfinToken) {
+      const jfBase = String(task.jellyfinUrl).replace(/\/+$/, '')
+      void fetch(`${jfBase}/Library/Refresh`, {
+        method: 'POST',
+        headers: { 'X-Emby-Token': task.jellyfinToken },
+      }).catch(() => undefined)
+    }
+  })
+}
+
+// Restore persisted tasks on startup so downloads resume from disk pieces
+for (const task of loadPersistedBtTasks()) {
+  try {
+    fs.mkdirSync(task.downloadPath, { recursive: true })
+    const torrent = btClient.add(task.magnet, { path: task.downloadPath })
+    attachTorrentListeners(torrent, task)
+    if (task.paused) {
+      torrent.pause()
+    }
+  } catch {
+    // skip invalid persisted entry
+  }
+}
+
+btClient.on('error', (err) => {
+  console.error('[Fluoresce BT] client error:', err)
+})
+
+app.get('/api/bt/list', (_req, res) => {
+  const items = btClient.torrents.map((t) => ({
+    infoHash: t.infoHash,
+    name: t.name || t.infoHash,
+    progress: Math.round((t.progress || 0) * 100),
+    downloadSpeed: t.downloadSpeed || 0,
+    uploadSpeed: t.uploadSpeed || 0,
+    numPeers: t.numPeers || 0,
+    downloaded: t.downloaded || 0,
+    length: t.length || 0,
+    done: Boolean(t.done),
+    paused: Boolean(t.paused),
+    path: t.path,
+  }))
+  res.json({ items, defaultPath: DEFAULT_DOWNLOAD_DIR })
+})
+
+app.post('/api/bt/add', (req, res) => {
+  const { magnet, downloadPath, jellyfinUrl, jellyfinToken } = req.body || {}
+  const uri = String(magnet || '').trim()
+  if (!uri) {
+    res.status(400).json({ error: '请提供磁力链接 (magnet:) 或种子地址' })
+    return
+  }
+
+  const targetDir = String(downloadPath || '').trim() || DEFAULT_DOWNLOAD_DIR
+  fs.mkdirSync(targetDir, { recursive: true })
+
+  const existing = btClient.get(uri)
+  if (existing) {
+    res.json({
+      ok: true,
+      infoHash: existing.infoHash,
+      name: existing.name || existing.infoHash,
+      alreadyExists: true,
+    })
+    return
+  }
+
+  try {
+    const task: PersistedBtTask = {
+      magnet: uri,
+      downloadPath: targetDir,
+      jellyfinUrl,
+      jellyfinToken,
+      paused: false,
+    }
+    const torrent = btClient.add(uri, { path: targetDir })
+    const tasks = loadPersistedBtTasks()
+    if (!tasks.some((t) => t.magnet === uri)) {
+      tasks.push({ ...task, infoHash: torrent.infoHash })
+      savePersistedBtTasks(tasks)
+    }
+    attachTorrentListeners(torrent, task)
+
+    res.json({
+      ok: true,
+      infoHash: torrent.infoHash,
+      name: torrent.name || '正在解析磁力元数据...',
+    })
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : '添加下载任务失败',
+    })
+  }
+})
+
+app.post('/api/bt/pause', (req, res) => {
+  const { infoHash } = req.body || {}
+  const t = infoHash ? btClient.get(String(infoHash)) : null
+  if (!t) {
+    res.status(404).json({ error: '未找到该下载任务' })
+    return
+  }
+  t.pause()
+  const tasks = loadPersistedBtTasks()
+  const target = tasks.find((x) => x.infoHash === t.infoHash)
+  if (target) {
+    target.paused = true
+    savePersistedBtTasks(tasks)
+  }
+  res.json({ ok: true })
+})
+
+app.post('/api/bt/resume', (req, res) => {
+  const { infoHash } = req.body || {}
+  const t = infoHash ? btClient.get(String(infoHash)) : null
+  if (!t) {
+    res.status(404).json({ error: '未找到该下载任务' })
+    return
+  }
+  t.resume()
+  const tasks = loadPersistedBtTasks()
+  const target = tasks.find((x) => x.infoHash === t.infoHash)
+  if (target) {
+    target.paused = false
+    savePersistedBtTasks(tasks)
+  }
+  res.json({ ok: true })
+})
+
+app.post('/api/bt/remove', (req, res) => {
+  const { infoHash, deleteFiles } = req.body || {}
+  const t = infoHash ? btClient.get(String(infoHash)) : null
+  if (!t) {
+    res.status(404).json({ error: '未找到该下载任务' })
+    return
+  }
+  const hash = t.infoHash
+  t.destroy({ destroyStore: Boolean(deleteFiles) }, () => {
+    const next = loadPersistedBtTasks().filter((x) => x.infoHash !== hash)
+    savePersistedBtTasks(next)
+    res.json({ ok: true })
+  })
+})
+
+const VIDEO_EXTS = new Set(['.mp4', '.mkv', '.avi', '.wmv', '.mov', '.ts', '.flv'])
+
+function buildCleanFilename(originalName: string): string {
+  const ext = path.extname(originalName)
+  const base = path.basename(originalName, ext)
+
+  const fc2 = base.match(/FC2[-_\s]?PPV[-_\s]?(\d{5,8})/i)
+  const code = base.match(/\b([A-Za-z]{2,6})[-_]?(\d{2,6})\b/)
+  const hasSub = /中字|sub|-c\b|_c\b/i.test(base)
+  const has4k = /4k|2160p/i.test(base)
+
+  let cleanBase = ''
+  if (fc2) {
+    cleanBase = `FC2-PPV-${fc2[1]}`
+  } else if (code && !['H264', 'X264', 'H265', 'X265'].includes(code[1].toUpperCase())) {
+    cleanBase = `${code[1].toUpperCase()}-${code[2]}`
+  } else {
+    // Standard movie naming: Movie Name (Year)
+    const yearMatch = base.match(/\b((?:19|20)\d{2})\b/)
+    const rawMovie = yearMatch
+      ? base.slice(0, yearMatch.index).trim()
+      : base
+    const cleanedTitle =
+      rawMovie
+        .replace(/\[[^\]]*\]/g, '')
+        .replace(/https?:\/\/\S+/gi, '')
+        .replace(/\b[a-z0-9-]+\.(com|net|org|cc|me|xyz|tv|la|io)\b/gi, '')
+        .replace(/[._]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim() || base
+    cleanBase = yearMatch ? `${cleanedTitle} (${yearMatch[1]})` : cleanedTitle
+  }
+
+  const suffixes: string[] = []
+  if (hasSub) suffixes.push('C')
+  if (has4k) suffixes.push('4K')
+  const suffixStr = suffixes.length > 0 ? `-${suffixes.join('-')}` : ''
+  return `${cleanBase}${suffixStr}${ext.toLowerCase()}`
+}
+
+function collectVideoFiles(dir: string, out: string[] = []): string[] {
+  if (!fs.existsSync(dir)) return out
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      collectVideoFiles(full, out)
+    } else if (VIDEO_EXTS.has(path.extname(entry.name).toLowerCase())) {
+      out.push(full)
+    }
+  }
+  return out
+}
+
+app.post('/api/files/organize-preview', (req, res) => {
+  const sourceDir = String(req.body?.sourceDir || '').trim() || DEFAULT_DOWNLOAD_DIR
+  const files = collectVideoFiles(sourceDir)
+  const items = files.map((filePath) => {
+    const originalName = path.basename(filePath)
+    const cleanName = buildCleanFilename(originalName)
+    return {
+      sourcePath: filePath,
+      originalName,
+      cleanName,
+    }
+  })
+  res.json({ sourceDir, items })
+})
+
+app.post('/api/files/organize-apply', async (req, res) => {
+  const { items, targetDir, jellyfinUrl, jellyfinToken } = req.body || {}
+  if (!Array.isArray(items) || items.length === 0) {
+    res.status(400).json({ error: '没有可归档的文件' })
+    return
+  }
+
+  const destRoot = String(targetDir || '').trim() || DEFAULT_DOWNLOAD_DIR
+  fs.mkdirSync(destRoot, { recursive: true })
+  let moved = 0
+
+  for (const item of items as Array<{ sourcePath: string; cleanName: string }>) {
+    try {
+      if (!item.sourcePath || !fs.existsSync(item.sourcePath)) continue
+      const destPath = path.join(destRoot, item.cleanName)
+      if (path.resolve(item.sourcePath) === path.resolve(destPath)) continue
+      fs.renameSync(item.sourcePath, destPath)
+      moved += 1
+    } catch {
+      // skip locked or cross-device failure by copy+unlink fallback
+      try {
+        const destPath = path.join(destRoot, item.cleanName)
+        fs.copyFileSync(item.sourcePath, destPath)
+        fs.unlinkSync(item.sourcePath)
+        moved += 1
+      } catch {
+        // skip
+      }
+    }
+  }
+
+  if (jellyfinUrl && jellyfinToken) {
+    const jfBase = String(jellyfinUrl).replace(/\/+$/, '')
+    void fetch(`${jfBase}/Library/Refresh`, {
+      method: 'POST',
+      headers: { 'X-Emby-Token': jellyfinToken },
+    }).catch(() => undefined)
+  }
+
+  res.json({ ok: true, moved })
+})
+
+app.get('/api/bt/files/:infoHash', (req, res) => {
+  const t = btClient.get(String(req.params.infoHash))
+  if (!t) {
+    res.status(404).json({ error: '未找到该磁力任务' })
+    return
+  }
+  const files = t.files
+    .map((f, index) => ({
+      index,
+      name: f.name,
+      length: f.length,
+      isVideo: VIDEO_EXTS.has(path.extname(f.name).toLowerCase()),
+    }))
+    .sort((a, b) => Number(b.isVideo) - Number(a.isVideo) || b.length - a.length)
+
+  res.json({
+    ready: Boolean(t.ready && t.files.length > 0),
+    name: t.name || t.infoHash,
+    progress: Math.round((t.progress || 0) * 100),
+    downloadSpeed: t.downloadSpeed || 0,
+    numPeers: t.numPeers || 0,
+    files,
+  })
+})
+
+app.get('/api/bt/stream/:infoHash', (req, res) => {
+  const t = btClient.get(String(req.params.infoHash))
+  if (!t || !t.files || t.files.length === 0) {
+    res.status(404).json({ error: '磁力元数据尚未就绪' })
+    return
+  }
+
+  const fileIndexParam = req.query.fileIndex
+  let targetFile =
+    fileIndexParam !== undefined ? t.files[Number(fileIndexParam)] : undefined
+
+  if (!targetFile) {
+    const videoFiles = t.files.filter((f) =>
+      VIDEO_EXTS.has(path.extname(f.name).toLowerCase()),
+    )
+    const pool = videoFiles.length > 0 ? videoFiles : t.files
+    targetFile = [...pool].sort((a, b) => b.length - a.length)[0]
+  }
+
+  if (!targetFile) {
+    res.status(404).json({ error: '未找到可播放的视频文件' })
+    return
+  }
+
+  const total = targetFile.length
+  const ext = path.extname(targetFile.name).toLowerCase()
+  const mime =
+    ext === '.mkv'
+      ? 'video/x-matroska'
+      : ext === '.webm'
+        ? 'video/webm'
+        : 'video/mp4'
+
+  const range = req.headers.range
+  if (range) {
+    const parts = range.replace(/bytes=/, '').split('-')
+    const start = parseInt(parts[0], 10)
+    const end = parts[1] ? parseInt(parts[1], 10) : total - 1
+    const chunkSize = end - start + 1
+
+    res.writeHead(206, {
+      'Content-Range': `bytes ${start}-${end}/${total}`,
+      'Accept-Ranges': 'bytes',
+      'Content-Length': chunkSize,
+      'Content-Type': mime,
+    })
+
+    const stream = targetFile.createReadStream({ start, end })
+    stream.on('error', () => {
+      if (!res.headersSent) res.status(500).end()
+    })
+    stream.pipe(res)
+  } else {
+    res.writeHead(200, {
+      'Content-Length': total,
+      'Content-Type': mime,
+      'Accept-Ranges': 'bytes',
+    })
+    const stream = targetFile.createReadStream()
+    stream.on('error', () => {
+      if (!res.headersSent) res.status(500).end()
+    })
+    stream.pipe(res)
+  }
+})
+
+app.listen(PORT, () => {
+  console.log(`[Fluoresce API] running at http://localhost:${PORT}`)
+})

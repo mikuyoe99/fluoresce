@@ -22,3 +22,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Runtime downloads and BT state
+downloads/
+server/bt-tasks.json

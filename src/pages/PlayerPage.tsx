@@ -1,24 +1,140 @@
-import { useEffect, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import Hls from 'hls.js'
 import { getLibraryApi } from '@jellyfin/sdk/lib/utils/api/library-api'
 import { getSessionApi } from '@jellyfin/sdk/lib/utils/api/session-api'
-import { ArrowLeft, Loader2, Radio } from 'lucide-react'
+import { getShowApi } from '@jellyfin/sdk/lib/utils/api/show-api'
+import {
+  ArrowLeft,
+  Bookmark,
+  Camera,
+  Captions,
+  Gauge,
+  Loader2,
+  Music,
+  PictureInPicture2,
+  Radio,
+  SkipForward,
+  Trash2,
+  Upload,
+} from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
-import { getDirectStreamUrl, getHlsStreamUrl } from '@/lib/jellyfin'
-import { Button } from '@/components/ui/button'
+import { usePreferences } from '@/contexts/PreferencesContext'
+import {
+  getDirectStreamUrl,
+  getHlsStreamUrl,
+  resolveApiBaseUrl,
+} from '@/lib/jellyfin'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 
 type StreamMode = 'hls' | 'direct'
+const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 2]
+
+function srtToVttBlobUrl(srtText: string): string {
+  const vtt =
+    'WEBVTT\n\n' +
+    srtText
+      .replace(/\r+/g, '')
+      .replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2')
+  const blob = new Blob([vtt], { type: 'text/vtt;charset=utf-8' })
+  return URL.createObjectURL(blob)
+}
 
 export function PlayerPage() {
   const { id } = useParams<{ id: string }>()
+  const [searchParams] = useSearchParams()
+  const isQueueMode = searchParams.get('queue') === '1'
   const navigate = useNavigate()
   const { api, session } = useAuth()
+  const { watchQueue } = usePreferences()
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+
   const [mode, setMode] = useState<StreamMode>('direct')
   const [buffering, setBuffering] = useState(true)
+  const [playbackRate, setPlaybackRate] = useState(1)
+  const [toastMsg, setToastMsg] = useState<string | null>(null)
+  const [selectedAudioIdx, setSelectedAudioIdx] = useState<number | null>(null)
+  const [selectedSubIdx, setSelectedSubIdx] = useState<number | 'local' | null>(
+    null,
+  )
+  const [localSubUrl, setLocalSubUrl] = useState<string | null>(null)
+  const [bookmarks, setBookmarks] = useState<
+    Array<{ time: number; label: string }>
+  >(() => {
+    try {
+      const raw = localStorage.getItem(`fluoresce_bookmarks_${id}`)
+      return raw ? (JSON.parse(raw) as Array<{ time: number; label: string }>) : []
+    } catch {
+      return []
+    }
+  })
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`fluoresce_bookmarks_${id}`)
+      setBookmarks(
+        raw ? (JSON.parse(raw) as Array<{ time: number; label: string }>) : [],
+      )
+    } catch {
+      setBookmarks([])
+    }
+  }, [id])
+
+  const addBookmark = () => {
+    const video = videoRef.current
+    if (!video || !id) return
+    const sec = Math.floor(video.currentTime)
+    const mins = Math.floor(sec / 60)
+    const rem = sec % 60
+    const label = `${mins}:${String(rem).padStart(2, '0')}`
+    const next = [...bookmarks, { time: sec, label }].sort(
+      (a, b) => a.time - b.time,
+    )
+    setBookmarks(next)
+    localStorage.setItem(`fluoresce_bookmarks_${id}`, JSON.stringify(next))
+    showToast(`已添加高光书签 ${label}`)
+  }
+
+  const removeBookmark = (time: number) => {
+    if (!id) return
+    const next = bookmarks.filter((b) => b.time !== time)
+    setBookmarks(next)
+    localStorage.setItem(`fluoresce_bookmarks_${id}`, JSON.stringify(next))
+  }
+
+  const handleSnapshot = () => {
+    const video = videoRef.current
+    if (!video || !video.videoWidth) return
+    const canvas = document.createElement('canvas')
+    canvas.width = video.videoWidth
+    canvas.height = video.videoHeight
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
+    const link = document.createElement('a')
+    link.download = `${item?.Name || 'snapshot'}-${Math.floor(video.currentTime)}s.png`
+    link.href = canvas.toDataURL('image/png')
+    link.click()
+    showToast('已保存当前帧截图')
+  }
+
+  const handlePiP = async () => {
+    const video = videoRef.current
+    if (!video) return
+    if (document.pictureInPictureElement) {
+      await document.exitPictureInPicture()
+    } else if (document.pictureInPictureEnabled) {
+      await video.requestPictureInPicture()
+    }
+  }
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg)
+    window.setTimeout(() => setToastMsg(null), 1800)
+  }
 
   const { data: item } = useQuery({
     queryKey: ['play-item', id, session?.userId],
@@ -27,10 +143,55 @@ export function PlayerPage() {
       const res = await getLibraryApi(api!).getItems({
         ids: [id!],
         userId: session!.userId,
+        fields: ['MediaSources'],
       })
       return res.data.Items?.[0]
     },
   })
+
+  const mediaSource = item?.MediaSources?.[0]
+  const audioStreams = useMemo(
+    () =>
+      (mediaSource?.MediaStreams || []).filter((s) => s.Type === 'Audio'),
+    [mediaSource],
+  )
+  const subtitleStreams = useMemo(
+    () =>
+      (mediaSource?.MediaStreams || []).filter((s) => s.Type === 'Subtitle'),
+    [mediaSource],
+  )
+
+  const { data: seasonEpisodes } = useQuery({
+    queryKey: ['play-season-eps', item?.SeriesId, item?.SeasonId, session?.userId],
+    enabled: Boolean(
+      api &&
+        session?.userId &&
+        item?.Type === 'Episode' &&
+        item?.SeriesId &&
+        item?.SeasonId,
+    ),
+    queryFn: async () => {
+      const res = await getShowApi(api!).getEpisodes({
+        seriesId: item!.SeriesId!,
+        seasonId: item!.SeasonId!,
+        userId: session!.userId,
+      })
+      return res.data.Items || []
+    },
+  })
+
+  const nextEpisode = useMemo(() => {
+    if (isQueueMode && watchQueue.length > 0 && id) {
+      const qIdx = watchQueue.findIndex((q) => q.id === id)
+      if (qIdx !== -1 && qIdx + 1 < watchQueue.length) {
+        return { Id: watchQueue[qIdx + 1].id, Name: watchQueue[qIdx + 1].name }
+      }
+    }
+    if (!seasonEpisodes || !id) return null
+    const idx = seasonEpisodes.findIndex((ep) => ep.Id === id)
+    if (idx === -1 || idx + 1 >= seasonEpisodes.length) return null
+    return seasonEpisodes[idx + 1]
+  }, [seasonEpisodes, id, isQueueMode, watchQueue])
 
   useEffect(() => {
     const video = videoRef.current
@@ -39,9 +200,20 @@ export function PlayerPage() {
     let hls: Hls | null = null
     setBuffering(true)
 
+    const baseHlsUrl = getHlsStreamUrl(
+      session.serverUrl,
+      id,
+      session.accessToken,
+      mediaSource?.Id || id,
+    )
+    const hlsUrl =
+      selectedAudioIdx !== null
+        ? `${baseHlsUrl}&AudioStreamIndex=${selectedAudioIdx}`
+        : baseHlsUrl
+
     const streamUrl =
       mode === 'hls'
-        ? getHlsStreamUrl(session.serverUrl, id, session.accessToken)
+        ? hlsUrl
         : getDirectStreamUrl(session.serverUrl, id, session.accessToken)
 
     if (mode === 'hls' && Hls.isSupported()) {
@@ -53,6 +225,7 @@ export function PlayerPage() {
       hls.attachMedia(video)
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         setBuffering(false)
+        video.playbackRate = playbackRate
         void video.play().catch(() => undefined)
       })
       hls.on(Hls.Events.ERROR, (_e, data) => {
@@ -64,14 +237,19 @@ export function PlayerPage() {
       video.src = streamUrl
       video.onloadedmetadata = () => {
         setBuffering(false)
+        video.playbackRate = playbackRate
         if (item?.UserData?.PlaybackPositionTicks) {
           const seconds = item.UserData.PlaybackPositionTicks / 10_000_000
-          if (seconds > 5) video.currentTime = seconds
+          if (seconds > 5) {
+            video.currentTime = seconds
+            const mins = Math.floor(seconds / 60)
+            const secs = Math.floor(seconds % 60)
+            showToast(`已恢复到 ${mins}:${String(secs).padStart(2, '0')}`)
+          }
         }
         void video.play().catch(() => undefined)
       }
       video.onerror = () => {
-        // Fallback to HLS transcoding if browser cannot direct-play container/codec
         if (mode === 'direct') {
           setMode('hls')
         }
@@ -83,7 +261,84 @@ export function PlayerPage() {
         hls.destroy()
       }
     }
-  }, [id, mode, session, item?.UserData?.PlaybackPositionTicks])
+  }, [
+    id,
+    mode,
+    session,
+    selectedAudioIdx,
+    mediaSource?.Id,
+    item?.UserData?.PlaybackPositionTicks,
+  ])
+
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.playbackRate = playbackRate
+    }
+  }, [playbackRate])
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const video = videoRef.current
+      if (!video) return
+      const tag = (e.target as HTMLElement)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+
+      switch (e.key) {
+        case ' ':
+          e.preventDefault()
+          if (video.paused) {
+            void video.play()
+          } else {
+            video.pause()
+          }
+          break
+        case 'ArrowLeft':
+          e.preventDefault()
+          video.currentTime = Math.max(0, video.currentTime - 10)
+          showToast('快退 10 秒')
+          break
+        case 'ArrowRight':
+          e.preventDefault()
+          video.currentTime = Math.min(video.duration || 0, video.currentTime + 10)
+          showToast('快进 10 秒')
+          break
+        case 'ArrowUp':
+          e.preventDefault()
+          video.volume = Math.min(1, video.volume + 0.1)
+          showToast(`音量 ${Math.round(video.volume * 100)}%`)
+          break
+        case 'ArrowDown':
+          e.preventDefault()
+          video.volume = Math.max(0, video.volume - 0.1)
+          showToast(`音量 ${Math.round(video.volume * 100)}%`)
+          break
+        case 'f':
+        case 'F':
+          e.preventDefault()
+          if (document.fullscreenElement) {
+            void document.exitFullscreen()
+          } else {
+            void video.requestFullscreen().catch(() => undefined)
+          }
+          break
+        case 'm':
+        case 'M':
+          e.preventDefault()
+          video.muted = !video.muted
+          showToast(video.muted ? '已静音' : '已取消静音')
+          break
+        case 'b':
+        case 'B':
+          e.preventDefault()
+          addBookmark()
+          break
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   // Report playback state to Jellyfin every 10 seconds
   useEffect(() => {
@@ -126,9 +381,36 @@ export function PlayerPage() {
     }
   }, [api, id])
 
+  const cycleSpeed = () => {
+    const idx = SPEED_OPTIONS.indexOf(playbackRate)
+    const next = SPEED_OPTIONS[(idx + 1) % SPEED_OPTIONS.length]
+    setPlaybackRate(next)
+    showToast(`倍速 ${next}x`)
+  }
+
+  const handleLocalSubtitle = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    const text = await file.text()
+    const url = file.name.toLowerCase().endsWith('.vtt')
+      ? URL.createObjectURL(new Blob([text], { type: 'text/vtt' }))
+      : srtToVttBlobUrl(text)
+    setLocalSubUrl(url)
+    setSelectedSubIdx('local')
+    showToast(`已加载字幕：${file.name}`)
+  }
+
+  const activeSubtitleUrl = useMemo(() => {
+    if (selectedSubIdx === 'local') return localSubUrl
+    if (selectedSubIdx === null || !session || !id) return null
+    const base = resolveApiBaseUrl(session.serverUrl)
+    const msId = mediaSource?.Id || id
+    return `${base}/Videos/${id}/${msId}/Subtitles/${selectedSubIdx}/0/Stream.vtt?api_key=${encodeURIComponent(session.accessToken)}`
+  }, [selectedSubIdx, localSubUrl, session, id, mediaSource?.Id])
+
   return (
     <div className="flex min-h-screen flex-col bg-black text-white">
-      <header className="flex items-center justify-between border-b border-white/10 bg-black/80 px-4 py-3 backdrop-blur-md">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-black/80 px-4 py-3 backdrop-blur-md">
         <div className="flex items-center gap-3 min-w-0">
           <Button
             variant="ghost"
@@ -146,7 +428,146 @@ export function PlayerPage() {
           </h1>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {audioStreams.length > 1 ? (
+            <label className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/5 px-2 py-1 text-xs">
+              <Music className="size-3.5 text-white/70" />
+              <select
+                value={selectedAudioIdx ?? ''}
+                onChange={(e) => {
+                  const val = e.target.value ? Number(e.target.value) : null
+                  setSelectedAudioIdx(val)
+                  if (val !== null && mode !== 'hls') {
+                    setMode('hls')
+                  }
+                }}
+                className="bg-transparent text-white outline-none"
+              >
+                <option value="" className="bg-zinc-900">
+                  默认音轨
+                </option>
+                {audioStreams.map((a) => (
+                  <option
+                    key={a.Index}
+                    value={a.Index}
+                    className="bg-zinc-900"
+                  >
+                    {a.DisplayTitle || a.Language || `音轨 ${a.Index}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+
+          <label className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/5 px-2 py-1 text-xs">
+            <Captions className="size-3.5 text-white/70" />
+            <select
+              value={selectedSubIdx === null ? '' : String(selectedSubIdx)}
+              onChange={(e) => {
+                const v = e.target.value
+                if (!v) setSelectedSubIdx(null)
+                else if (v === 'local') setSelectedSubIdx('local')
+                else setSelectedSubIdx(Number(v))
+              }}
+              className="bg-transparent text-white outline-none"
+            >
+              <option value="" className="bg-zinc-900">
+                关闭字幕
+              </option>
+              {subtitleStreams.map((s) => (
+                <option
+                  key={s.Index}
+                  value={String(s.Index)}
+                  className="bg-zinc-900"
+                >
+                  {s.DisplayTitle || s.Language || `字幕 ${s.Index}`}
+                </option>
+              ))}
+              {localSubUrl ? (
+                <option value="local" className="bg-zinc-900">
+                  本地外挂字幕
+                </option>
+              ) : null}
+            </select>
+          </label>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".srt,.vtt"
+            className="hidden"
+            onChange={(e) => void handleLocalSubtitle(e)}
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => fileInputRef.current?.click()}
+            className="gap-1 text-white/90 hover:bg-white/10"
+            title="加载本地 .srt / .vtt 字幕"
+          >
+            <Upload className="size-3.5" />
+            外挂字幕
+          </Button>
+
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={addBookmark}
+            className="gap-1 text-white/90 hover:bg-white/10"
+            title="记录当前时间点书签 (快捷键 B)"
+          >
+            <Bookmark className="size-3.5" />
+            打书签
+          </Button>
+
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={handleSnapshot}
+            className="gap-1 text-white/90 hover:bg-white/10"
+            title="截取当前画面"
+          >
+            <Camera className="size-3.5" />
+            截图
+          </Button>
+
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => void handlePiP()}
+            className="gap-1 text-white/90 hover:bg-white/10"
+            title="画中画"
+          >
+            <PictureInPicture2 className="size-3.5" />
+          </Button>
+
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={cycleSpeed}
+            className="gap-1 text-white/90 hover:bg-white/10"
+            title="点击切换倍速"
+          >
+            <Gauge className="size-3.5" />
+            {playbackRate}x
+          </Button>
+
+          {nextEpisode?.Id ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() =>
+                navigate(
+                  `/play/${nextEpisode.Id}${isQueueMode ? '?queue=1' : ''}`,
+                )
+              }
+              className="gap-1"
+            >
+              <SkipForward className="size-3.5" />
+              下一集
+            </Button>
+          ) : null}
+
           <Badge variant="outline" className="border-white/20 text-white/80">
             <Radio className="mr-1 size-3" />
             {mode === 'direct' ? '直连播放' : 'HLS 转码'}
@@ -169,15 +590,78 @@ export function PlayerPage() {
           </div>
         ) : null}
 
+        {toastMsg ? (
+          <div className="pointer-events-none absolute top-6 z-20 rounded-full bg-black/75 px-4 py-1.5 text-xs font-medium text-white backdrop-blur-md">
+            {toastMsg}
+          </div>
+        ) : null}
+
         <video
           ref={videoRef}
           controls
           playsInline
+          crossOrigin="anonymous"
           onWaiting={() => setBuffering(true)}
           onPlaying={() => setBuffering(false)}
-          className="max-h-[calc(100vh-64px)] w-full max-w-7xl outline-none"
-        />
+          onEnded={() => {
+            if (nextEpisode?.Id) {
+              navigate(
+                `/play/${nextEpisode.Id}${isQueueMode ? '?queue=1' : ''}`,
+              )
+            }
+          }}
+          className="max-h-[calc(100vh-88px)] w-full max-w-7xl outline-none"
+        >
+          {activeSubtitleUrl ? (
+            <track
+              key={activeSubtitleUrl}
+              kind="subtitles"
+              src={activeSubtitleUrl}
+              default
+            />
+          ) : null}
+        </video>
       </div>
+
+      {bookmarks.length > 0 ? (
+        <div className="flex flex-wrap items-center justify-center gap-2 border-t border-white/10 bg-black/85 px-4 py-2">
+          <span className="text-[11px] text-white/50">高光书签：</span>
+          {bookmarks.map((b) => (
+            <div
+              key={`${b.time}-${b.label}`}
+              className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/10 px-2.5 py-0.5 text-xs"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  if (videoRef.current) {
+                    videoRef.current.currentTime = b.time
+                  }
+                }}
+                className="hover:text-primary cursor-pointer"
+              >
+                {b.label}
+              </button>
+              <button
+                type="button"
+                onClick={() => removeBookmark(b.time)}
+                className="text-white/50 hover:text-destructive cursor-pointer"
+              >
+                <Trash2 className="size-3" />
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      <footer className="hidden items-center justify-center gap-6 border-t border-white/10 bg-black/90 py-1.5 text-[11px] text-white/50 sm:flex">
+        <span>Space 播放/暂停</span>
+        <span>← / → 快退/快进 10s</span>
+        <span>↑ / ↓ 音量</span>
+        <span>B 打书签</span>
+        <span>F 全屏</span>
+        <span>M 静音</span>
+      </footer>
     </div>
   )
 }

@@ -12,6 +12,10 @@ export default defineConfig({
   },
   server: {
     proxy: {
+      '/api': {
+        target: 'http://localhost:3001',
+        changeOrigin: true,
+      },
       '/jf': {
         target: process.env.VITE_JELLYFIN_URL || 'http://192.168.1.5:8096',
         changeOrigin: true,
