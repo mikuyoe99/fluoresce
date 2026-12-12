@@ -462,6 +462,41 @@ function buildJellyfinHeaders(accessToken: string, extra?: Record<string, string
   }
 }
 
+const ACTOR_ZH_MAP: Array<[RegExp, string]> = [
+  [/三上悠亜|三上悠亞|yua\s*mikami/i, '三上悠亚'],
+  [/橋本ありな|桥本ありな|arina\s*hashimoto/i, '桥本有菜'],
+  [/新ありな|arina\s*arata/i, '新有菜'],
+  [/深田えいみ|eimi\s*fukada/i, '深田咏美'],
+  [/天使もえ|moe\s*amatsuka/i, '天使萌'],
+  [/櫻空もも|桜空もも|momo\s*sakura/i, '樱空桃'],
+  [/桃乃木かな|kana\s*momonogi/i, '桃乃木香奈'],
+  [/相沢みなみ|相澤南|minami\s*aizawa/i, '相泽南'],
+  [/河北彩花|河北彩伽|saika\s*kawakita/i, '河北彩花'],
+  [/石川澪|mio\s*ishikawa/i, '石川澪'],
+  [/伊藤舞雪|mayuki\s*ito/i, '伊藤舞雪'],
+  [/楓カレン|枫カレン|karen\s*kaede/i, '枫可怜'],
+  [/山岸逢花|山岸あや花|aika\s*yamagishi/i, '山岸逢花'],
+  [/小倉由菜|yuna\s*ogura/i, '小仓由菜'],
+  [/明里つむぎ|tsumugi\s*akari/i, '明里紬'],
+  [/葵つかさ|tsukasa\s*aoi/i, '葵司'],
+  [/凪ひかる|hikaru\s*nagi/i, '凪光'],
+  [/瀬戸環奈|kanna\s*seto/i, '濑户环奈'],
+  [/鈴村あいり|airi\s*suzumura/i, '铃村爱里'],
+  [/凉森れむ|remu\s*suzumori/i, '凉森玲梦'],
+  [/七沢みあ|mia\s*nanasawa/i, '七泽米亚'],
+  [/水卜さくら|sakura\s*miura/i, '水卜樱'],
+  [/神宮寺ナオ|nao\s*jinguji/i, '神宫寺奈绪'],
+  [/木下ひまり|himari\s*kinoshita/i, '木下日葵'],
+]
+
+function normalizeActorName(raw: string): string {
+  const trimmed = raw.trim()
+  for (const [pattern, zh] of ACTOR_ZH_MAP) {
+    if (pattern.test(trimmed)) return zh
+  }
+  return trimmed
+}
+
 app.post('/api/jellyfin/apply-metadata', async (req, res) => {
   const { serverUrl, accessToken, itemId, userId, metadata } = req.body || {}
   if (!serverUrl || !accessToken || !itemId || !userId || !metadata) {
@@ -492,6 +527,11 @@ app.post('/api/jellyfin/apply-metadata', async (req, res) => {
     // （Path/DateCreated/ImageTags 等只读字段会被拒绝）。
     const code = String(metadata.code || '').toUpperCase()
     const meta = coerceMetadata(metadata as Record<string, unknown>, code)
+    if (Array.isArray(meta.actors)) {
+      meta.actors = Array.from(
+        new Set(meta.actors.map((a) => normalizeActorName(a)).filter(Boolean)),
+      )
+    }
     await applyMetadata(base, accessToken, itemId, meta)
 
     // 顺手落本地 NFO/封面并把封面写进 Jellyfin（失败不影响元数据写入结果）
@@ -557,7 +597,8 @@ app.post('/api/jellyfin/batch-tags', async (req, res) => {
       const mergedPeople = [
         ...existingPeople,
         ...newActors
-          .filter((n) => !existingActorNames.has(n))
+          .map((n) => normalizeActorName(n))
+          .filter((n) => n && !existingActorNames.has(n))
           .map((Name) => ({ Name, Type: 'Actor' })),
       ]
 
