@@ -1361,7 +1361,11 @@ app.post('/api/jellyfin/list-dir-subtitles', async (req, res) => {
       return
     }
 
-    const itemData = (await itemRes.json()) as { Path?: string }
+    const itemData = (await itemRes.json()) as {
+      Path?: string
+      Name?: string
+      OriginalTitle?: string
+    }
     if (!itemData.Path) {
       res.json({ videoDir: '', files: [] })
       return
@@ -1369,23 +1373,76 @@ app.post('/api/jellyfin/list-dir-subtitles', async (req, res) => {
 
     const videoDir = path.dirname(itemData.Path)
     const files: Array<{ name: string; filePath: string }> = []
+    const seenPaths = new Set<string>()
 
-    const scanDir = (dir: string, prefix = '') => {
-      if (!fs.existsSync(dir)) return
+    const addFile = (name: string, filePath: string) => {
+      const norm = path.resolve(filePath)
+      if (!seenPaths.has(norm)) {
+        seenPaths.add(norm)
+        files.push({ name, filePath })
+      }
+    }
+
+    const scanDir = (dir: string, depth = 0, prefix = '') => {
+      if (!fs.existsSync(dir) || depth > 2) return
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         const full = path.join(dir, entry.name)
-        if (entry.isDirectory() && !prefix) {
-          scanDir(full, `${entry.name}/`)
+        if (entry.isDirectory()) {
+          scanDir(full, depth + 1, `${prefix}${entry.name}/`)
         } else if (
           entry.isFile() &&
           SUB_EXTS.has(path.extname(entry.name).toLowerCase())
         ) {
-          files.push({ name: `${prefix}${entry.name}`, filePath: full })
+          addFile(`${prefix}${entry.name}`, full)
         }
       }
     }
 
     scanDir(videoDir)
+
+    // Fallback: if no subtitle found in videoDir, search parent / E:\Games by video code
+    if (files.length === 0) {
+      const rawText = `${itemData.OriginalTitle || ''} ${itemData.Name || ''} ${path.basename(itemData.Path)}`
+      const codeMatch = rawText.match(/(?:^|[^A-Za-z])([A-Za-z]{2,6})[-_]?(\d{2,6})(?:$|[^0-9])/i)
+      const codeKey = codeMatch
+        ? `${codeMatch[1]}-${codeMatch[2]}`.toLowerCase()
+        : ''
+      const compactKey = codeMatch
+        ? `${codeMatch[1]}${codeMatch[2]}`.toLowerCase()
+        : ''
+
+      const searchRoots = [path.dirname(videoDir), 'E:\\Games'].filter((r) =>
+        fs.existsSync(r),
+      )
+      const walkMatch = (dir: string, depth = 0) => {
+        if (depth > 3 || files.length >= 10) return
+        try {
+          for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            const full = path.join(dir, entry.name)
+            if (entry.isDirectory()) {
+              walkMatch(full, depth + 1)
+            } else if (
+              entry.isFile() &&
+              SUB_EXTS.has(path.extname(entry.name).toLowerCase())
+            ) {
+              const lower = full.toLowerCase()
+              if (
+                (codeKey && lower.includes(codeKey)) ||
+                (compactKey && lower.includes(compactKey))
+              ) {
+                addFile(entry.name, full)
+              }
+            }
+          }
+        } catch {
+          // ignore unreadable dir
+        }
+      }
+      if (codeKey) {
+        for (const root of searchRoots) walkMatch(root)
+      }
+    }
+
     res.json({ videoDir, files })
   } catch (err) {
     res.status(500).json({

@@ -198,22 +198,79 @@ export function PlayerPage() {
     [mediaSource],
   )
 
-  // Auto-select Chinese / default / first subtitle when item loads
+  // Auto-select Chinese / default / first subtitle when item loads;
+  // if Jellyfin reports 0 subtitle streams, auto-scan the local video directory!
   useEffect(() => {
-    if (selectedSubIdx !== null || subtitleStreams.length === 0) return
-    const preferred =
-      subtitleStreams.find((s) =>
-        /chi|zho|zh|chs|cht|中文|简体|繁體/i.test(
-          `${s.Language || ''} ${s.DisplayTitle || ''}`,
-        ),
-      ) ||
-      subtitleStreams.find((s) => s.IsDefault) ||
-      subtitleStreams[0]
+    if (selectedSubIdx !== null || !item) return
+    if (subtitleStreams.length > 0) {
+      const preferred =
+        subtitleStreams.find((s) =>
+          /chi|zho|zh|chs|cht|中文|简体|繁體/i.test(
+            `${s.Language || ''} ${s.DisplayTitle || ''}`,
+          ),
+        ) ||
+        subtitleStreams.find((s) => s.IsDefault) ||
+        subtitleStreams[0]
 
-    if (preferred?.Index !== undefined) {
-      setSelectedSubIdx(preferred.Index)
+      if (preferred?.Index !== undefined) {
+        setSelectedSubIdx(preferred.Index)
+      }
+      return
     }
-  }, [subtitleStreams, selectedSubIdx])
+
+    if (!session || !id || localSubUrl) return
+    let cancelled = false
+    void fetch('/api/jellyfin/list-dir-subtitles', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        serverUrl: session.serverUrl,
+        accessToken: session.accessToken,
+        userId: session.userId,
+        itemId: id,
+      }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        async (data: {
+          videoDir: string
+          files: Array<{ name: string; filePath: string }>
+        } | null) => {
+          if (cancelled || !data || !data.files || data.files.length === 0) {
+            return
+          }
+          setDirSubInfo(data)
+          const preferredFile =
+            data.files.find((f) =>
+              /zh|chs|cht|中字|cn/i.test(f.name),
+            ) || data.files[0]
+          const readRes = await fetch('/api/jellyfin/read-subtitle', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ filePath: preferredFile.filePath }),
+          })
+          if (!readRes.ok || cancelled) return
+          const sub = (await readRes.json()) as {
+            filename: string
+            content: string
+          }
+          const url = sub.filename.toLowerCase().endsWith('.vtt')
+            ? URL.createObjectURL(
+                new Blob([sub.content], { type: 'text/vtt' }),
+              )
+            : srtToVttBlobUrl(sub.content)
+          setLocalSubUrl(url)
+          setLocalSubData({ filename: sub.filename, content: sub.content })
+          setSelectedSubIdx('local')
+          showToast(`已自动挂载目录字幕：${sub.filename}`)
+        },
+      )
+      .catch(() => undefined)
+
+    return () => {
+      cancelled = true
+    }
+  }, [item, subtitleStreams, selectedSubIdx, session, id, localSubUrl])
 
   const { data: seasonEpisodes } = useQuery({
     queryKey: ['play-season-eps', item?.SeriesId, item?.SeasonId, session?.userId],
