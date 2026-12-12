@@ -116,3 +116,20 @@ export function getPlaybackProgressPercent(item: BaseItemDto): number {
   if (!pos || !total) return 0
   return Math.min(100, Math.max(0, Math.round((pos / total) * 100)))
 }
+
+export function extractItemCode(item: BaseItemDto): string | null {
+  const fileName = item.Path ? item.Path.split(/[\\/]/).pop() || '' : ''
+  const sources = [item.OriginalTitle || '', item.Name || '', fileName]
+  const ignorePrefix = new Set(['H264', 'X264', 'H265', 'X265', 'HEVC', 'MPEG', 'MP4'])
+
+  for (const text of sources) {
+    const fc2 = text.match(/FC2[-_\s]?PPV[-_\s]?(\d{5,8})/i)
+    if (fc2) return `FC2-PPV-${fc2[1]}`
+
+    const m = text.match(/(?:^|[^A-Za-z])([A-Za-z]{2,6})[-_]?(\d{2,6})(?:$|[^0-9])/i)
+    if (m && !ignorePrefix.has(m[1].toUpperCase())) {
+      return `${m[1].toUpperCase()}-${m[2]}`
+    }
+  }
+  return null
+}

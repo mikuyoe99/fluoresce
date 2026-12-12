@@ -27,6 +27,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { usePreferences } from '@/contexts/PreferencesContext'
 import { AnimeCompanion } from '@/components/AnimeCompanion'
 import {
+  extractItemCode,
   getDirectStreamUrl,
   getHlsStreamUrl,
   resolveApiBaseUrl,
@@ -231,7 +232,7 @@ export function PlayerPage() {
         recursive: true,
         includeItemTypes: ['Movie', 'Video'],
         limit: 50,
-        fields: ['PrimaryImageAspectRatio'],
+        fields: ['PrimaryImageAspectRatio', 'Path'],
       })
       return res.data.Items || []
     },
@@ -239,7 +240,7 @@ export function PlayerPage() {
 
   const playlistItems = useMemo(() => {
     if (isQueueMode && watchQueue.length > 0) {
-      return watchQueue.map((q) => ({ id: q.id, name: q.name }))
+      return watchQueue.map((q) => ({ id: q.id, name: q.name, code: null as string | null }))
     }
     if (seasonEpisodes && seasonEpisodes.length > 0) {
       return seasonEpisodes
@@ -247,11 +248,16 @@ export function PlayerPage() {
         .map((ep) => ({
           id: ep.Id!,
           name: `${ep.IndexNumber ? `${ep.IndexNumber}. ` : ''}${ep.Name || ''}`,
+          code: null as string | null,
         }))
     }
     return (siblingVideos || [])
       .filter((v) => v.Id)
-      .map((v) => ({ id: v.Id!, name: v.Name || '未命名' }))
+      .map((v) => ({
+        id: v.Id!,
+        name: v.Name || '未命名',
+        code: extractItemCode(v),
+      }))
   }, [isQueueMode, watchQueue, seasonEpisodes, siblingVideos])
 
   const nextEpisode = useMemo(() => {
@@ -898,6 +904,11 @@ export function PlayerPage() {
                       }`}
                       title={pl.name}
                     >
+                      {pl.code ? (
+                        <span className="mr-1.5 rounded bg-white/15 px-1 py-0.5 font-mono text-[10px]">
+                          {pl.code}
+                        </span>
+                      ) : null}
                       {pl.name}
                     </button>
                   )

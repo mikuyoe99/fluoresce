@@ -5,6 +5,7 @@ import { Check, ListPlus, Play, Star } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { usePreferences } from '@/contexts/PreferencesContext'
 import {
+  extractItemCode,
   formatRuntimeTicks,
   getImageUrl,
   getPlaybackProgressPercent,
@@ -59,10 +60,11 @@ export function MediaCard({
 
   const progress = getPlaybackProgressPercent(item)
   const runtime = formatRuntimeTicks(item.RunTimeTicks)
+  const code = extractItemCode(item)
   const subtitle =
     item.Type === 'Episode'
       ? `${item.SeriesName || ''} · S${item.ParentIndexNumber ?? '?'}E${item.IndexNumber ?? '?'}`
-      : [item.ProductionYear, runtime].filter(Boolean).join(' · ')
+      : [code, item.ProductionYear, runtime].filter(Boolean).join(' · ')
 
   const targetHref =
     item.Type === 'Episode' ? `/play/${item.Id}` : `/item/${item.Id}`

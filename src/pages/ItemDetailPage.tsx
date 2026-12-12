@@ -26,6 +26,7 @@ import {
 import { useAuth } from '@/contexts/AuthContext'
 import { usePreferences } from '@/contexts/PreferencesContext'
 import {
+  extractItemCode,
   formatRuntimeTicks,
   getImageUrl,
   resolveApiBaseUrl,
@@ -256,6 +257,8 @@ export function ItemDetailPage() {
 
   const firstPlayableId = isSeries ? episodes?.[0]?.Id : item.Id
 
+  const itemCode = extractItemCode(item)
+
   return (
     <div className="space-y-8">
       <div>
@@ -301,6 +304,9 @@ export function ItemDetailPage() {
 
           <div className="flex-1 space-y-4">
             <div className="flex flex-wrap items-center gap-2">
+              {itemCode ? (
+                <Badge className="font-mono tracking-wide">{itemCode}</Badge>
+              ) : null}
               {item.Genres?.slice(0, 6).map((g) => (
                 <Link
                   key={g}
