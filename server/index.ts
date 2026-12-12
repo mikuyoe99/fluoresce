@@ -1335,6 +1335,80 @@ app.post('/api/jellyfin/attach-subtitle', async (req, res) => {
   }
 })
 
+const SUB_EXTS = new Set(['.srt', '.vtt', '.ass', '.ssa'])
+
+app.post('/api/jellyfin/list-dir-subtitles', async (req, res) => {
+  const { serverUrl, accessToken, userId, itemId } = req.body || {}
+  if (!serverUrl || !accessToken || !userId || !itemId) {
+    res.status(400).json({ error: '缺少必要参数' })
+    return
+  }
+
+  const base = String(serverUrl).replace(/\/+$/, '')
+
+  try {
+    const itemRes = await fetch(
+      `${base}/Items/${itemId}?userId=${encodeURIComponent(userId)}`,
+      {
+        headers: buildJellyfinHeaders(accessToken),
+        signal: AbortSignal.timeout(10_000),
+      },
+    )
+    if (!itemRes.ok) {
+      res
+        .status(itemRes.status)
+        .json({ error: `读取 Jellyfin 条目失败 (${itemRes.status})` })
+      return
+    }
+
+    const itemData = (await itemRes.json()) as { Path?: string }
+    if (!itemData.Path) {
+      res.json({ videoDir: '', files: [] })
+      return
+    }
+
+    const videoDir = path.dirname(itemData.Path)
+    const files: Array<{ name: string; filePath: string }> = []
+
+    const scanDir = (dir: string, prefix = '') => {
+      if (!fs.existsSync(dir)) return
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory() && !prefix) {
+          scanDir(full, `${entry.name}/`)
+        } else if (
+          entry.isFile() &&
+          SUB_EXTS.has(path.extname(entry.name).toLowerCase())
+        ) {
+          files.push({ name: `${prefix}${entry.name}`, filePath: full })
+        }
+      }
+    }
+
+    scanDir(videoDir)
+    res.json({ videoDir, files })
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : '扫描视频目录字幕失败',
+    })
+  }
+})
+
+app.post('/api/jellyfin/read-subtitle', (req, res) => {
+  const { filePath } = req.body || {}
+  const target = String(filePath || '')
+  if (!target || !SUB_EXTS.has(path.extname(target).toLowerCase())) {
+    res.status(400).json({ error: '无效的字幕文件路径' })
+    return
+  }
+  if (!fs.existsSync(target)) {
+    res.status(404).json({ error: '字幕文件不存在' })
+    return
+  }
+  const content = fs.readFileSync(target, 'utf8')
+  res.json({ filename: path.basename(target), content })
+})
+
 app.listen(PORT, () => {
   const scraper = getBrowserStatus()
   console.log(`[Fluoresce API] running at http://localhost:${PORT}`)

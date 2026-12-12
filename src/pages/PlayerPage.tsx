@@ -74,6 +74,12 @@ export function PlayerPage() {
     content: string
   } | null>(null)
   const [savingSubToDir, setSavingSubToDir] = useState(false)
+  const [subModalOpen, setSubModalOpen] = useState(false)
+  const [dirSubInfo, setDirSubInfo] = useState<{
+    videoDir: string
+    files: Array<{ name: string; filePath: string }>
+  } | null>(null)
+  const [loadingDirSubs, setLoadingDirSubs] = useState(false)
   const [resolvedSubBlobUrl, setResolvedSubBlobUrl] = useState<string | null>(null)
   const [dismissSubNotice, setDismissSubNotice] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
@@ -435,6 +441,51 @@ export function PlayerPage() {
     showToast(`已加载字幕：${file.name}`)
   }
 
+  const openSubtitlePicker = async () => {
+    setSubModalOpen(true)
+    if (!session || !id) return
+    setLoadingDirSubs(true)
+    try {
+      const res = await fetch('/api/jellyfin/list-dir-subtitles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          serverUrl: session.serverUrl,
+          accessToken: session.accessToken,
+          userId: session.userId,
+          itemId: id,
+        }),
+      })
+      if (res.ok) {
+        const data = (await res.json()) as {
+          videoDir: string
+          files: Array<{ name: string; filePath: string }>
+        }
+        setDirSubInfo(data)
+      }
+    } finally {
+      setLoadingDirSubs(false)
+    }
+  }
+
+  const handleLoadDirSubtitle = async (filePath: string) => {
+    const res = await fetch('/api/jellyfin/read-subtitle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filePath }),
+    })
+    if (!res.ok) return
+    const data = (await res.json()) as { filename: string; content: string }
+    const url = data.filename.toLowerCase().endsWith('.vtt')
+      ? URL.createObjectURL(new Blob([data.content], { type: 'text/vtt' }))
+      : srtToVttBlobUrl(data.content)
+    setLocalSubUrl(url)
+    setLocalSubData({ filename: data.filename, content: data.content })
+    setSelectedSubIdx('local')
+    setSubModalOpen(false)
+    showToast(`已加载视频目录字幕：${data.filename}`)
+  }
+
   const handleSaveSubToVideoDir = async () => {
     if (!session || !id || !localSubData) return
     setSavingSubToDir(true)
@@ -656,9 +707,9 @@ export function PlayerPage() {
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => void openSubtitlePicker()}
             className="gap-1 text-white/90 hover:bg-white/10"
-            title="加载本地 .srt / .vtt / .ass 字幕"
+            title="浏览当前视频目录字幕或选择本地文件"
           >
             <Upload className="size-3.5" />
             外挂字幕
@@ -917,6 +968,83 @@ export function PlayerPage() {
         <span>F 全屏</span>
         <span>M 静音</span>
       </footer>
+
+      {/* Video-directory Subtitle Picker Modal */}
+      {subModalOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+          onClick={() => setSubModalOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg space-y-4 rounded-2xl border border-border bg-card p-6 text-foreground shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold">选择外挂字幕</h3>
+              <button
+                type="button"
+                onClick={() => setSubModalOpen(false)}
+                className="rounded p-1 text-muted-foreground hover:text-foreground cursor-pointer"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <p className="truncate text-xs text-muted-foreground">
+                当前视频目录：{dirSubInfo?.videoDir || '正在读取...'}
+              </p>
+
+              {loadingDirSubs ? (
+                <div className="flex items-center gap-2 py-4 text-xs text-muted-foreground">
+                  <Loader2 className="size-4 animate-spin" />
+                  正在扫描视频目录中的字幕文件...
+                </div>
+              ) : dirSubInfo && dirSubInfo.files.length > 0 ? (
+                <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                  {dirSubInfo.files.map((f) => (
+                    <button
+                      key={f.filePath}
+                      type="button"
+                      onClick={() => void handleLoadDirSubtitle(f.filePath)}
+                      className="flex w-full items-center justify-between rounded-lg border border-border/60 bg-background/50 px-3 py-2 text-left text-xs hover:border-primary hover:bg-primary/10 cursor-pointer"
+                    >
+                      <span className="truncate font-medium">{f.name}</span>
+                      <Badge variant="secondary">点击加载</Badge>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                  当前视频目录下暂未发现 .srt / .vtt / .ass 字幕文件
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between border-t border-border/60 pt-3">
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setSubModalOpen(false)
+                  fileInputRef.current?.click()
+                }}
+                className="gap-1.5"
+              >
+                <Upload className="size-3.5" />
+                从电脑其他文件夹选择...
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setSubModalOpen(false)}
+              >
+                关闭
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }
