@@ -10,6 +10,7 @@ import {
   Bookmark,
   Camera,
   Captions,
+  ExternalLink,
   Gauge,
   Loader2,
   Music,
@@ -19,6 +20,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { usePreferences } from '@/contexts/PreferencesContext'
@@ -68,6 +70,7 @@ export function PlayerPage() {
   )
   const [localSubUrl, setLocalSubUrl] = useState<string | null>(null)
   const [resolvedSubBlobUrl, setResolvedSubBlobUrl] = useState<string | null>(null)
+  const [dismissSubNotice, setDismissSubNotice] = useState(false)
   const [bookmarks, setBookmarks] = useState<
     Array<{ time: number; label: string }>
   >(() => {
@@ -684,6 +687,43 @@ export function PlayerPage() {
           </div>
         ) : null}
 
+        {item &&
+        subtitleStreams.length === 0 &&
+        !localSubUrl &&
+        !dismissSubNotice ? (
+          <div className="absolute top-4 left-1/2 z-20 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl border border-amber-400/40 bg-black/80 px-4 py-2 text-xs text-white shadow-xl backdrop-blur-md">
+            <Captions className="size-4 text-amber-300" />
+            <span>当前视频未检测到字幕</span>
+            <a
+              href={`https://subhd.tv/search/${encodeURIComponent(item.Name || '')}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              <Button size="sm" variant="secondary" className="h-7 gap-1 px-2.5 text-xs">
+                <ExternalLink className="size-3" />
+                去 SubHD 下载字幕
+              </Button>
+            </a>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 gap-1 border-white/25 px-2.5 text-xs text-white hover:bg-white/10"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Upload className="size-3" />
+              加载本地字幕
+            </Button>
+            <button
+              type="button"
+              onClick={() => setDismissSubNotice(true)}
+              className="rounded p-0.5 text-white/60 hover:text-white cursor-pointer"
+              title="关闭提示"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+        ) : null}
+
         <video
           ref={videoRef}
           controls
@@ -692,6 +732,12 @@ export function PlayerPage() {
           onPlaying={() => {
             setBuffering(false)
             setIsPlaying(true)
+            const v = videoRef.current
+            if (v && resolvedSubBlobUrl) {
+              for (let i = 0; i < v.textTracks.length; i++) {
+                v.textTracks[i].mode = 'showing'
+              }
+            }
           }}
           onPause={() => setIsPlaying(false)}
           onEnded={() => {
