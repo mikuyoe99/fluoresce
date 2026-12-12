@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { ImagePlus, RotateCcw, Settings, Sparkles, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Live2DAvatarSvg } from '@/components/Live2DAvatarSvg'
 
 interface AnimeCompanionProps {
   isPlaying: boolean
@@ -9,7 +10,7 @@ interface AnimeCompanionProps {
 }
 
 interface CompanionConfig {
-  mode: 'oneesan' | 'live2d'
+  mode: '2d-bikini' | '2d-sailor' | 'live2d' | 'custom'
   size: number
   opacity: number
   position: 'right' | 'left'
@@ -25,17 +26,17 @@ const DEFAULT_LINES = [
   '今天也要保持好心情哦 ♫',
 ]
 
-const CONFIG_KEY = 'fluoresce_companion_config_v2'
+const CONFIG_KEY = 'fluoresce_companion_config_v3'
 const LIVE2D_SCRIPT_ID = 'fluoresce-live2d-autoload'
 const LIVE2D_CDN =
   'https://fastly.jsdelivr.net/gh/stevenjoezhang/live2d-widget@latest/autoload.js'
 
 const DEFAULT_CONFIG: CompanionConfig = {
-  mode: 'live2d',
-  size: 208,
+  mode: '2d-bikini',
+  size: 230,
   opacity: 100,
   position: 'right',
-  customImg: '/companion-summer.jpg',
+  customImg: '',
   lines: DEFAULT_LINES,
 }
 
@@ -68,7 +69,7 @@ export function AnimeCompanion({ isPlaying, onClose }: AnimeCompanionProps) {
   }
 
   useEffect(() => {
-    if (config.mode !== 'oneesan') return
+    if (config.mode === 'live2d') return
     const onMouseMove = (e: MouseEvent) => {
       const nx = (e.clientX / window.innerWidth - 0.5) * 2
       const ny = (e.clientY / window.innerHeight - 0.5) * 2
@@ -101,7 +102,7 @@ export function AnimeCompanion({ isPlaying, onClose }: AnimeCompanionProps) {
       script.async = true
       script.onerror = () => {
         setLive2dError(true)
-        updateConfig({ mode: 'oneesan' })
+        updateConfig({ mode: '2d-bikini' })
       }
       document.body.appendChild(script)
     }
@@ -120,7 +121,7 @@ export function AnimeCompanion({ isPlaying, onClose }: AnimeCompanionProps) {
     const reader = new FileReader()
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        updateConfig({ customImg: reader.result, mode: 'oneesan' })
+        updateConfig({ customImg: reader.result, mode: 'custom' })
         setUrlDraft('')
       }
     }
@@ -219,14 +220,22 @@ export function AnimeCompanion({ isPlaying, onClose }: AnimeCompanionProps) {
               </>
             ) : null}
 
-            <img
-              src={config.customImg || '/companion-summer.jpg'}
-              alt="Anime Companion"
-              style={{ height: `${config.size}px` }}
-              className={`w-auto rounded-2xl object-contain mix-blend-lighten drop-shadow-[0_12px_24px_rgba(99,102,241,0.35)] ${
-                isPlaying ? 'animate-anime-dance' : 'animate-anime-idle'
-              }`}
-            />
+            {config.mode === 'custom' && config.customImg ? (
+              <img
+                src={config.customImg}
+                alt="Anime Companion"
+                style={{ height: `${config.size}px` }}
+                className={`w-auto rounded-2xl object-contain mix-blend-lighten drop-shadow-[0_12px_24px_rgba(99,102,241,0.35)] ${
+                  isPlaying ? 'animate-anime-dance' : 'animate-anime-idle'
+                }`}
+              />
+            ) : (
+              <Live2DAvatarSvg
+                isPlaying={isPlaying}
+                outfit={config.mode === '2d-sailor' ? 'sailor' : 'bikini'}
+                heightPx={config.size}
+              />
+            )}
           </button>
         </div>
       )}
@@ -256,7 +265,21 @@ export function AnimeCompanion({ isPlaying, onClose }: AnimeCompanionProps) {
               <label className="text-xs font-medium text-muted-foreground">
                 显示模式
               </label>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant={config.mode === '2d-bikini' ? 'default' : 'outline'}
+                  onClick={() => updateConfig({ mode: '2d-bikini' })}
+                >
+                  2D 比基尼御姐
+                </Button>
+                <Button
+                  size="sm"
+                  variant={config.mode === '2d-sailor' ? 'default' : 'outline'}
+                  onClick={() => updateConfig({ mode: '2d-sailor' })}
+                >
+                  2D 偶像水手服
+                </Button>
                 <Button
                   size="sm"
                   variant={config.mode === 'live2d' ? 'default' : 'outline'}
@@ -265,14 +288,7 @@ export function AnimeCompanion({ isPlaying, onClose }: AnimeCompanionProps) {
                     updateConfig({ mode: 'live2d' })
                   }}
                 >
-                  Live2D 2D 看板娘 (推荐)
-                </Button>
-                <Button
-                  size="sm"
-                  variant={config.mode === 'oneesan' ? 'default' : 'outline'}
-                  onClick={() => updateConfig({ mode: 'oneesan' })}
-                >
-                  静态立绘 / 自定义图
+                  Live2D Widget
                 </Button>
               </div>
             </div>
@@ -349,7 +365,7 @@ export function AnimeCompanion({ isPlaying, onClose }: AnimeCompanionProps) {
                   onClick={() =>
                     updateConfig({
                       customImg: '/companion-summer.jpg',
-                      mode: 'oneesan',
+                      mode: 'custom',
                     })
                   }
                 >
@@ -365,7 +381,7 @@ export function AnimeCompanion({ isPlaying, onClose }: AnimeCompanionProps) {
                   onClick={() =>
                     updateConfig({
                       customImg: '/companion-oneesan.jpg',
-                      mode: 'oneesan',
+                      mode: 'custom',
                     })
                   }
                 >
@@ -392,7 +408,7 @@ export function AnimeCompanion({ isPlaying, onClose }: AnimeCompanionProps) {
                     if (urlDraft.trim()) {
                       updateConfig({
                         customImg: urlDraft.trim(),
-                        mode: 'oneesan',
+                        mode: 'custom',
                       })
                     }
                   }}
