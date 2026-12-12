@@ -222,17 +222,15 @@ export function PlayerPage() {
     },
   })
 
-  const { data: siblingVideos } = useQuery({
-    queryKey: ['play-siblings', item?.ParentId, session?.userId],
-    enabled: Boolean(
-      api && session?.userId && item?.ParentId && item?.Type !== 'Episode',
-    ),
+  const { data: siblingVideos, isLoading: loadingSiblings } = useQuery({
+    queryKey: ['play-siblings', session?.userId],
+    enabled: Boolean(api && session?.userId && item?.Type !== 'Episode'),
     queryFn: async () => {
       const res = await getLibraryApi(api!).getItems({
         userId: session!.userId,
-        parentId: item!.ParentId!,
+        recursive: true,
         includeItemTypes: ['Movie', 'Video'],
-        limit: 40,
+        limit: 50,
         fields: ['PrimaryImageAspectRatio'],
       })
       return res.data.Items || []
@@ -866,36 +864,47 @@ export function PlayerPage() {
 
       <div className="flex flex-1 min-h-0">
         {/* Left Video Switcher Sidebar */}
-        {sidebarOpen && playlistItems.length > 0 ? (
-          <aside className="hidden w-68 shrink-0 flex-col border-r border-white/10 bg-zinc-950/90 md:flex">
+        {sidebarOpen ? (
+          <aside className="flex w-64 shrink-0 flex-col border-r border-white/10 bg-zinc-950/90 lg:w-72">
             <div className="border-b border-white/10 px-4 py-2.5 text-xs font-medium text-white/60">
               {isQueueMode
                 ? `稍后观看队列 (${playlistItems.length})`
                 : seasonEpisodes && seasonEpisodes.length > 0
                   ? `剧集选集 (${playlistItems.length})`
-                  : `同库其他视频 (${playlistItems.length})`}
+                  : `媒体库选片 (${playlistItems.length})`}
             </div>
             <div className="flex-1 space-y-1 overflow-y-auto p-2 max-h-[calc(100vh-140px)]">
-              {playlistItems.map((pl) => {
-                const active = pl.id === id
-                return (
-                  <button
-                    key={pl.id}
-                    type="button"
-                    onClick={() =>
-                      navigate(`/play/${pl.id}${isQueueMode ? '?queue=1' : ''}`)
-                    }
-                    className={`w-full truncate rounded-lg px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-primary text-primary-foreground font-medium'
-                        : 'text-white/75 hover:bg-white/10 hover:text-white'
-                    }`}
-                    title={pl.name}
-                  >
-                    {pl.name}
-                  </button>
-                )
-              })}
+              {loadingSiblings ? (
+                <div className="flex items-center gap-2 px-3 py-4 text-xs text-white/50">
+                  <Loader2 className="size-3.5 animate-spin" />
+                  加载片单...
+                </div>
+              ) : playlistItems.length > 0 ? (
+                playlistItems.map((pl) => {
+                  const active = pl.id === id
+                  return (
+                    <button
+                      key={pl.id}
+                      type="button"
+                      onClick={() =>
+                        navigate(
+                          `/play/${pl.id}${isQueueMode ? '?queue=1' : ''}`,
+                        )
+                      }
+                      className={`w-full truncate rounded-lg px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-primary text-primary-foreground font-medium'
+                          : 'text-white/75 hover:bg-white/10 hover:text-white'
+                      }`}
+                      title={pl.name}
+                    >
+                      {pl.name}
+                    </button>
+                  )
+                })
+              ) : (
+                <p className="px-3 py-4 text-xs text-white/40">暂无其他视频</p>
+              )}
             </div>
           </aside>
         ) : null}
