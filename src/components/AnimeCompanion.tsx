@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react'
-import { ImagePlus, RotateCcw, X } from 'lucide-react'
+import React, { useEffect, useRef, useState } from 'react'
+import { ImagePlus, RotateCcw, Sparkles, X } from 'lucide-react'
 
 interface AnimeCompanionProps {
   isPlaying: boolean
@@ -15,13 +15,58 @@ const MOOD_LINES = [
 ]
 
 const CUSTOM_AVATAR_KEY = 'fluoresce_companion_custom_img'
+const MODE_KEY = 'fluoresce_companion_mode'
+const LIVE2D_SCRIPT_ID = 'fluoresce-live2d-autoload'
+const LIVE2D_CDN =
+  'https://fastly.jsdelivr.net/gh/stevenjoezhang/live2d-widget@latest/autoload.js'
 
 export function AnimeCompanion({ isPlaying, onClose }: AnimeCompanionProps) {
+  const [mode, setMode] = useState<'live2d' | 'svg'>(
+    () => (localStorage.getItem(MODE_KEY) as 'live2d' | 'svg') || 'live2d',
+  )
+  const [live2dError, setLive2dError] = useState(false)
   const [lineIdx, setLineIdx] = useState(0)
   const [customImg, setCustomImg] = useState<string>(
     () => localStorage.getItem(CUSTOM_AVATAR_KEY) || '',
   )
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => {
+    localStorage.setItem(MODE_KEY, mode)
+  }, [mode])
+
+  useEffect(() => {
+    const waifu = document.getElementById('waifu')
+    const toggle = document.getElementById('waifu-toggle')
+
+    if (mode !== 'live2d') {
+      if (waifu) waifu.style.display = 'none'
+      if (toggle) toggle.style.display = 'none'
+      return
+    }
+
+    if (waifu) waifu.style.display = ''
+    if (toggle) toggle.style.display = ''
+
+    if (!document.getElementById(LIVE2D_SCRIPT_ID)) {
+      const script = document.createElement('script')
+      script.id = LIVE2D_SCRIPT_ID
+      script.src = LIVE2D_CDN
+      script.async = true
+      script.onerror = () => {
+        setLive2dError(true)
+        setMode('svg')
+      }
+      document.body.appendChild(script)
+    }
+
+    return () => {
+      const w = document.getElementById('waifu')
+      const t = document.getElementById('waifu-toggle')
+      if (w) w.style.display = 'none'
+      if (t) t.style.display = 'none'
+    }
+  }, [mode])
 
   const handleClick = () => {
     setLineIdx((prev) => (prev + 1) % MOOD_LINES.length)
@@ -35,9 +80,36 @@ export function AnimeCompanion({ isPlaying, onClose }: AnimeCompanionProps) {
       if (typeof reader.result === 'string') {
         setCustomImg(reader.result)
         localStorage.setItem(CUSTOM_AVATAR_KEY, reader.result)
+        setMode('svg')
       }
     }
     reader.readAsDataURL(file)
+  }
+
+  if (mode === 'live2d') {
+    return (
+      <div className="pointer-events-auto fixed right-4 bottom-12 z-40 flex items-center gap-1.5 rounded-full border border-white/15 bg-black/70 px-3 py-1 text-xs text-white backdrop-blur-md">
+        <Sparkles className="size-3.5 text-primary" />
+        <span>Live2D 看板娘</span>
+        <button
+          type="button"
+          onClick={() => setMode('svg')}
+          className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] hover:bg-white/20 cursor-pointer"
+        >
+          切回跳舞立绘
+        </button>
+        {onClose ? (
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-full p-0.5 text-white/60 hover:bg-white/15 hover:text-white cursor-pointer"
+            title="隐藏看板娘"
+          >
+            <X className="size-3" />
+          </button>
+        ) : null}
+      </div>
+    )
   }
 
   return (
@@ -52,7 +124,24 @@ export function AnimeCompanion({ isPlaying, onClose }: AnimeCompanionProps) {
 
       {/* Speech Bubble + Controls */}
       <div className="relative flex items-center gap-1.5 rounded-2xl border border-primary/40 bg-black/75 px-3 py-1.5 text-xs text-white shadow-lg backdrop-blur-md">
-        <span>{isPlaying ? MOOD_LINES[lineIdx] : '暂停休息中 ~'}</span>
+        <span>
+          {live2dError
+            ? 'Live2D 资源加载失败，已切回本地立绘'
+            : isPlaying
+              ? MOOD_LINES[lineIdx]
+              : '暂停休息中 ~'}
+        </span>
+        <button
+          type="button"
+          onClick={() => {
+            setLive2dError(false)
+            setMode('live2d')
+          }}
+          className="rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] hover:bg-white/20 cursor-pointer"
+          title="切换为 Live2D 看板娘"
+        >
+          Live2D
+        </button>
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
@@ -146,7 +235,6 @@ export function AnimeCompanion({ isPlaying, onClose }: AnimeCompanionProps) {
                 d="M108 46 C138 60, 146 112, 134 146 C124 132, 122 104, 112 80 Z"
                 fill="url(#hairGrad)"
               />
-              {/* Hair Ribbons */}
               <circle cx="50" cy="48" r="5" fill="#f472b6" />
               <circle cx="110" cy="48" r="5" fill="#f472b6" />
             </g>
@@ -200,11 +288,7 @@ export function AnimeCompanion({ isPlaying, onClose }: AnimeCompanionProps) {
             </g>
 
             {/* Torso / Sailor Idol Outfit */}
-            <path
-              d="M64 84 L96 84 L100 116 L60 116 Z"
-              fill="#f8fafc"
-            />
-            {/* Sailor Collar & Ribbon */}
+            <path d="M64 84 L96 84 L100 116 L60 116 Z" fill="#f8fafc" />
             <path d="M63 84 L80 98 L97 84 Z" fill="#4f46e5" />
             <path d="M74 96 L86 96 L83 106 L77 106 Z" fill="#f472b6" />
 
@@ -217,24 +301,20 @@ export function AnimeCompanion({ isPlaying, onClose }: AnimeCompanionProps) {
             />
             <path d="M51 140 L109 140" stroke="#f472b6" strokeWidth="2.5" />
 
-            {/* Neck */}
+            {/* Neck & Refined Face */}
             <rect x="75" y="74" width="10" height="12" rx="4" fill="#fde8dc" />
-
-            {/* Refined Anime Face / Chin */}
             <path
               d="M54 44 C54 24, 106 24, 106 44 C106 64, 92 77, 80 78 C68 77, 54 64, 54 44 Z"
               fill="#fde8dc"
             />
 
-            {/* Expressive Anime Eyes (with blink) */}
+            {/* Expressive Anime Eyes */}
             <g className="animate-anime-blink">
-              {/* Left Eye */}
               <ellipse cx="67" cy="54" rx="5.5" ry="6.8" fill="url(#eyeGrad)" />
               <circle cx="65.5" cy="51.5" r="2" fill="#ffffff" />
               <circle cx="69" cy="57" r="1" fill="#ffffff" />
               <path d="M61 48 Q67 45 73 48" stroke="#1e1b4b" strokeWidth="1.8" fill="none" />
 
-              {/* Right Eye */}
               <ellipse cx="93" cy="54" rx="5.5" ry="6.8" fill="url(#eyeGrad)" />
               <circle cx="91.5" cy="51.5" r="2" fill="#ffffff" />
               <circle cx="95" cy="57" r="1" fill="#ffffff" />
@@ -252,15 +332,13 @@ export function AnimeCompanion({ isPlaying, onClose }: AnimeCompanionProps) {
               fill="none"
             />
 
-            {/* Layered Front Hair & Bangs */}
+            {/* Layered Front Hair */}
             <path
               d="M50 48 C50 20, 110 20, 110 48 C104 34, 96 34, 90 48 C86 35, 80 34, 75 49 C70 35, 62 36, 56 48 Z"
               fill="url(#hairGrad)"
             />
-            {/* Side Locks */}
             <path d="M52 44 C48 62, 50 76, 56 84 C56 72, 56 58, 56 46 Z" fill="url(#hairGrad)" />
             <path d="M108 44 C112 62, 110 76, 104 84 C104 72, 104 58, 104 46 Z" fill="url(#hairGrad)" />
-            {/* Ahoge */}
             <path
               d="M80 24 Q86 10 95 16 Q86 18 82 25"
               stroke="#818cf8"
