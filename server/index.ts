@@ -1443,7 +1443,40 @@ app.post('/api/jellyfin/list-dir-subtitles', async (req, res) => {
       }
     }
 
-    res.json({ videoDir, files })
+    // Also collect subtitles under parent / E:\Games so user can pick any file in the modal
+    const parentDir = path.dirname(videoDir)
+    const parentFiles: Array<{ name: string; filePath: string }> = []
+    const parentSeen = new Set<string>()
+    const scanParent = (dir: string, depth = 0, prefix = '') => {
+      if (!fs.existsSync(dir) || depth > 2 || parentFiles.length >= 200) return
+      try {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name)
+          if (entry.isDirectory()) {
+            scanParent(full, depth + 1, `${prefix}${entry.name}/`)
+          } else if (
+            entry.isFile() &&
+            SUB_EXTS.has(path.extname(entry.name).toLowerCase())
+          ) {
+            const norm = path.resolve(full)
+            if (!parentSeen.has(norm)) {
+              parentSeen.add(norm)
+              parentFiles.push({ name: `${prefix}${entry.name}`, filePath: full })
+            }
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+    if (parentDir && parentDir !== videoDir) {
+      scanParent(parentDir)
+    }
+    if (fs.existsSync('E:\\Games') && path.resolve(parentDir) !== path.resolve('E:\\Games')) {
+      scanParent('E:\\Games')
+    }
+
+    res.json({ videoDir, parentDir, files, parentFiles })
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : '扫描视频目录字幕失败',

@@ -91,8 +91,11 @@ export function PlayerPage() {
   >('latest')
   const [dirSubInfo, setDirSubInfo] = useState<{
     videoDir: string
+    parentDir?: string
     files: Array<{ name: string; filePath: string }>
+    parentFiles?: Array<{ name: string; filePath: string }>
   } | null>(null)
+  const [subSearch, setSubSearch] = useState('')
   const [loadingDirSubs, setLoadingDirSubs] = useState(false)
   const [resolvedSubBlobUrl, setResolvedSubBlobUrl] = useState<string | null>(null)
   const [dismissSubNotice, setDismissSubNotice] = useState(false)
@@ -1472,7 +1475,7 @@ export function PlayerPage() {
               </button>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-3">
               <p className="truncate text-xs text-muted-foreground">
                 当前视频目录：{dirSubInfo?.videoDir || '正在读取...'}
               </p>
@@ -1480,26 +1483,73 @@ export function PlayerPage() {
               {loadingDirSubs ? (
                 <div className="flex items-center gap-2 py-4 text-xs text-muted-foreground">
                   <Loader2 className="size-4 animate-spin" />
-                  正在扫描视频目录中的字幕文件...
-                </div>
-              ) : dirSubInfo && dirSubInfo.files.length > 0 ? (
-                <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
-                  {dirSubInfo.files.map((f) => (
-                    <button
-                      key={f.filePath}
-                      type="button"
-                      onClick={() => void handleLoadDirSubtitle(f.filePath)}
-                      className="flex w-full items-center justify-between rounded-lg border border-border/60 bg-background/50 px-3 py-2 text-left text-xs hover:border-primary hover:bg-primary/10 cursor-pointer"
-                    >
-                      <span className="truncate font-medium">{f.name}</span>
-                      <Badge variant="secondary">点击加载</Badge>
-                    </button>
-                  ))}
+                  正在扫描视频目录与上级目录中的字幕文件...
                 </div>
               ) : (
-                <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
-                  当前视频目录下暂未发现 .srt / .vtt / .ass 字幕文件
-                </div>
+                <>
+                  {dirSubInfo && dirSubInfo.files.length > 0 ? (
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-medium text-primary">
+                        当前目录 / 匹配番号字幕 ({dirSubInfo.files.length})
+                      </p>
+                      <div className="max-h-36 space-y-1.5 overflow-y-auto pr-1">
+                        {dirSubInfo.files.map((f) => (
+                          <button
+                            key={f.filePath}
+                            type="button"
+                            onClick={() => void handleLoadDirSubtitle(f.filePath)}
+                            className="flex w-full items-center justify-between rounded-lg border border-primary/40 bg-primary/5 px-3 py-2 text-left text-xs hover:bg-primary/15 cursor-pointer"
+                          >
+                            <span className="truncate font-medium">{f.name}</span>
+                            <Badge variant="secondary">点击加载</Badge>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {dirSubInfo?.parentFiles && dirSubInfo.parentFiles.length > 0 ? (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="truncate text-[11px] font-medium text-muted-foreground">
+                          上级目录 ({dirSubInfo.parentDir || 'E:\\Games'}) 全部字幕 ({dirSubInfo.parentFiles.length})
+                        </p>
+                        <input
+                          value={subSearch}
+                          onChange={(e) => setSubSearch(e.target.value)}
+                          placeholder="搜索文件名/番号..."
+                          className="h-7 w-40 rounded-md border border-input bg-background/60 px-2 text-xs outline-none focus:ring-1 focus:ring-ring"
+                        />
+                      </div>
+                      <div className="max-h-48 space-y-1 overflow-y-auto pr-1">
+                        {dirSubInfo.parentFiles
+                          .filter(
+                            (f) =>
+                              !subSearch.trim() ||
+                              f.name
+                                .toLowerCase()
+                                .includes(subSearch.trim().toLowerCase()),
+                          )
+                          .slice(0, 60)
+                          .map((f) => (
+                            <button
+                              key={f.filePath}
+                              type="button"
+                              onClick={() => void handleLoadDirSubtitle(f.filePath)}
+                              className="flex w-full items-center justify-between rounded-lg border border-border/60 bg-background/50 px-3 py-1.5 text-left text-xs hover:border-primary hover:bg-primary/10 cursor-pointer"
+                            >
+                              <span className="truncate">{f.name}</span>
+                              <Badge variant="outline">加载</Badge>
+                            </button>
+                          ))}
+                      </div>
+                    </div>
+                  ) : dirSubInfo && dirSubInfo.files.length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                      当前视频目录及上级目录下暂未发现 .srt / .vtt / .ass 字幕文件
+                    </div>
+                  ) : null}
+                </>
               )}
             </div>
 
