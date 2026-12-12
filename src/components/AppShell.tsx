@@ -25,6 +25,7 @@ import {
   Magnet,
   Menu,
   Play,
+  PlayCircle,
   Search,
   ShieldCheck,
   Smartphone,
@@ -325,6 +326,14 @@ export function AppShell() {
             >
               <Download className="size-3.5" />
               内置下载中心
+            </Link>
+            <Link
+              to="/youtube"
+              onClick={() => setMobileMenuOpen(false)}
+              className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <PlayCircle className="size-3.5" />
+              YouTube 影院
             </Link>
           </div>
         ) : null}

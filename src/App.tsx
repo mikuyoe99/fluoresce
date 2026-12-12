@@ -20,6 +20,7 @@ import { LibraryHealthPage } from '@/pages/LibraryHealthPage'
 import { RemotePage } from '@/pages/RemotePage'
 import { BtPlayerPage } from '@/pages/BtPlayerPage'
 import { CompanionSettingsPage } from '@/pages/CompanionSettingsPage'
+import { YouTubePage } from '@/pages/YouTubePage'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -84,6 +85,7 @@ function AppRoutes() {
         <Route path="health" element={<LibraryHealthPage />} />
         <Route path="remote" element={<RemotePage />} />
         <Route path="companion" element={<CompanionSettingsPage />} />
+        <Route path="youtube" element={<YouTubePage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
