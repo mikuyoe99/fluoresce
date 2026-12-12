@@ -4,7 +4,7 @@ services:
     container_name: fluoresce
     restart: unless-stopped
     ports:
-      - "3001:3001"
+      - "80:3001"
     environment:
       - API_PORT=3001
       - VITE_JELLYFIN_URL=http://192.168.1.5:8096
