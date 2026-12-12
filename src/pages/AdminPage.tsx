@@ -167,6 +167,32 @@ export function AdminPage() {
     },
   })
 
+  const toggleUserDeletionMutation = useMutation({
+    mutationFn: async ({
+      userId,
+      policy,
+      enable,
+    }: {
+      userId: string
+      policy: Record<string, unknown>
+      enable: boolean
+    }) => {
+      await getUserApi(api!).updateUserPolicy({
+        userId,
+        userPolicy: {
+          ...policy,
+          EnableContentDeletion: enable,
+        } as never,
+      })
+    },
+    onSuccess: (_d, vars) => {
+      setActionMsg(
+        vars.enable ? '已开启该用户的删除媒体权限！' : '已关闭该用户的删除媒体权限',
+      )
+      void queryClient.invalidateQueries({ queryKey: ['admin-users'] })
+    },
+  })
+
   if (loadingUser) {
     return (
       <div className="space-y-4">
@@ -438,6 +464,27 @@ export function AdminPage() {
                       : '从未登录'}
                   </p>
                 </div>
+
+                {u.Id && u.Policy ? (
+                  <Button
+                    size="sm"
+                    variant={
+                      u.Policy.EnableContentDeletion ? 'secondary' : 'outline'
+                    }
+                    disabled={toggleUserDeletionMutation.isPending}
+                    onClick={() =>
+                      toggleUserDeletionMutation.mutate({
+                        userId: u.Id!,
+                        policy: u.Policy as unknown as Record<string, unknown>,
+                        enable: !u.Policy?.EnableContentDeletion,
+                      })
+                    }
+                  >
+                    {u.Policy.EnableContentDeletion
+                      ? '允许删除媒体：已开启'
+                      : '开启删除媒体权限'}
+                  </Button>
+                ) : null}
               </div>
             ))}
           </CardContent>
