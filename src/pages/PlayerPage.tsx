@@ -71,6 +71,8 @@ export function PlayerPage() {
   const [localSubUrl, setLocalSubUrl] = useState<string | null>(null)
   const [resolvedSubBlobUrl, setResolvedSubBlobUrl] = useState<string | null>(null)
   const [dismissSubNotice, setDismissSubNotice] = useState(false)
+  const [isFullscreen, setIsFullscreen] = useState(false)
+  const [currentCueText, setCurrentCueText] = useState('')
   const [bookmarks, setBookmarks] = useState<
     Array<{ time: number; label: string }>
   >(() => {
@@ -468,17 +470,61 @@ export function PlayerPage() {
     }
   }, [activeSubtitleUrl])
 
-  // Ensure textTrack mode is set to 'showing'
+  // Track fullscreen state
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement))
+    }
+    document.addEventListener('fullscreenchange', onFsChange)
+    return () => document.removeEventListener('fullscreenchange', onFsChange)
+  }, [])
+
+  // Keep textTrack 'hidden' (fires cuechange without overlaying video) in windowed mode,
+  // and 'showing' in fullscreen mode; also capture activeCues for below-player bar.
   useEffect(() => {
     const video = videoRef.current
     if (!video) return
-    const timer = window.setTimeout(() => {
+
+    const syncTracks = () => {
       for (let i = 0; i < video.textTracks.length; i++) {
-        video.textTracks[i].mode = resolvedSubBlobUrl ? 'showing' : 'disabled'
+        const track = video.textTracks[i]
+        if (!resolvedSubBlobUrl) {
+          track.mode = 'disabled'
+        } else {
+          track.mode = isFullscreen ? 'showing' : 'hidden'
+        }
+      }
+    }
+
+    const onCueChange = () => {
+      const texts: string[] = []
+      for (let i = 0; i < video.textTracks.length; i++) {
+        const active = video.textTracks[i].activeCues
+        if (active) {
+          for (let j = 0; j < active.length; j++) {
+            const cue = active[j] as VTTCue
+            if (cue.text) texts.push(cue.text.replace(/<[^>]+>/g, ''))
+          }
+        }
+      }
+      setCurrentCueText(texts.join('\n'))
+    }
+
+    const timer = window.setTimeout(() => {
+      syncTracks()
+      for (let i = 0; i < video.textTracks.length; i++) {
+        video.textTracks[i].addEventListener('cuechange', onCueChange)
       }
     }, 150)
-    return () => window.clearTimeout(timer)
-  }, [resolvedSubBlobUrl])
+
+    return () => {
+      window.clearTimeout(timer)
+      setCurrentCueText('')
+      for (let i = 0; i < video.textTracks.length; i++) {
+        video.textTracks[i].removeEventListener('cuechange', onCueChange)
+      }
+    }
+  }, [resolvedSubBlobUrl, isFullscreen])
 
   return (
     <div className="flex min-h-screen flex-col bg-black text-white">
@@ -735,7 +781,7 @@ export function PlayerPage() {
             const v = videoRef.current
             if (v && resolvedSubBlobUrl) {
               for (let i = 0; i < v.textTracks.length; i++) {
-                v.textTracks[i].mode = 'showing'
+                v.textTracks[i].mode = isFullscreen ? 'showing' : 'hidden'
               }
             }
           }}
@@ -748,7 +794,7 @@ export function PlayerPage() {
               )
             }
           }}
-          className="max-h-[calc(100vh-88px)] w-full max-w-7xl outline-none"
+          className="max-h-[calc(100vh-140px)] w-full max-w-7xl outline-none"
         >
           {resolvedSubBlobUrl ? (
             <track
@@ -761,6 +807,17 @@ export function PlayerPage() {
           ) : null}
         </video>
       </div>
+
+      {/* Dedicated Subtitle Bar Below Video (Windowed Mode) */}
+      {!isFullscreen && resolvedSubBlobUrl ? (
+        <div className="flex min-h-12 items-center justify-center border-t border-white/10 bg-zinc-950/95 px-6 py-2 text-center">
+          <p className="whitespace-pre-line text-base font-medium leading-snug text-white md:text-lg">
+            {currentCueText || (
+              <span className="text-xs text-white/35">字幕已开启（等待台词...）</span>
+            )}
+          </p>
+        </div>
+      ) : null}
 
       {bookmarks.length > 0 ? (
         <div className="flex flex-wrap items-center justify-center gap-2 border-t border-white/10 bg-black/85 px-4 py-2">
